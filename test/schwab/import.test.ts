@@ -214,3 +214,65 @@ describe("cash moves link as transfers by rule", () => {
     expect(rows(schwab)).toHaveLength(15)
   })
 })
+
+describe("a rule transfer that arrives before any of Schwab's rows", () => {
+  test("Schwab's Deposit takes over the leg the rule made, so it is there once", () => {
+    const fresh = data.createAccount("person", {
+      name: "New Schwab",
+      type: "investment",
+      currency: "USD",
+      onBudget: false,
+    }).id
+    const dollars = data.createAccount("person", {
+      name: "Dollar current",
+      type: "checking",
+      currency: "USD",
+    }).id
+    data.linkAccount("person", dollars, {
+      provider: "enablebanking",
+      externalId: "usd",
+    })
+    // A header-only file, as Schwab gives for a range with nothing in it,
+    // leaves the account with none of Schwab's rows: still kept by hand.
+    importSchwabFiles("person", fresh, { transactions: HEADER + "\n" })
+    data.saveRules("person", [
+      { pattern: "to new schwab", transferAccountId: fresh },
+    ])
+    data.importTransactions("bank-sync:Test Bank", dollars, [
+      {
+        importedId: "u1",
+        date: "2026-11-26",
+        amount: -100_000,
+        payee: "Transfer to New Schwab",
+      },
+    ])
+    expect(rows(fresh)).toHaveLength(1)
+    const before = lastChangeId()
+    const deposit = [
+      HEADER,
+      `"11/27/2026","MoneyLink Transfer","","Tfr EXAMPLE BANK","","","","$1,000.00"`,
+    ].join("\n")
+    const result = importSchwabFiles("person", fresh, { transactions: deposit })
+    expect(result).toMatchObject({ added: 0, skipped: 1 })
+    expect(result.change).toBeDefined()
+    expect(batchesAfter(before)).toHaveLength(1)
+    const [leg] = rows(fresh)
+    expect(rows(fresh)).toHaveLength(1)
+    expect(leg).toMatchObject({
+      amount: 100_000,
+      date: "2026-11-27",
+      importedPayee: "Deposit",
+      transferAccountId: dollars,
+    })
+    expect(leg.importedId).toMatch(/^schwab:/)
+    // The bank row keeps its own date; the leg is Schwab's row now.
+    const out = rows(dollars).find((t) => t.importedId === "u1")!
+    expect(out).toMatchObject({ date: "2026-11-26", transferId: leg.id })
+    expect(out.transferKept).toBe(true)
+    // Importing the same file again changes nothing.
+    expect(
+      importSchwabFiles("person", fresh, { transactions: deposit })
+    ).toMatchObject({ added: 0, skipped: 1 })
+    expect(rows(fresh)).toHaveLength(1)
+  })
+})

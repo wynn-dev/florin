@@ -4,19 +4,28 @@
 // (rules, duplicate-skipping, transfers on arrival). No connector: the
 // account's provider stays empty and the person downloads the files when
 // they want it brought up to date.
-import { desc } from "drizzle-orm"
+import { and, asc, desc, eq, isNotNull, isNull, sql } from "drizzle-orm"
 import { db, schema } from "../db"
 import {
+  MAX_DAYS,
+  addDays,
   getAccount,
   importTransactions,
   inBatch,
+  logChange,
+  money,
   replaceHoldings,
   setAccountValue,
 } from "../data"
 import { InvalidInput, checkObject } from "../data/validate"
+import { CASH_MOVES } from "../ibkr/flex"
 import { SCHWAB_CURRENCY, parsePositions, parseTransactions } from "./csv"
-import type { Actor } from "@/shared/types"
+import type { SchwabRow } from "./csv"
+import type { Database } from "../db"
+import type { Account, Actor } from "@/shared/types"
 import type { SchwabFiles, SchwabImportResult } from "@/shared/schwab"
+
+type Tx = Parameters<Parameters<Database["transaction"]>[0]>[0]
 
 /**
  * Imports Schwab's Positions CSV, Transactions CSV, or both, into an
@@ -62,12 +71,13 @@ export function importSchwabFiles(
         replaceHoldings(actor, accountId, held.holdings)
         setAccountValue(actor, accountId, held.total.date, held.total.value)
       }
+      const adopted = rows ? adoptLegs(tx, actor, account, rows) : 0
       const imported = rows
         ? importTransactions(actor, accountId, rows)
         : { added: 0, skipped: 0 }
       // Every line above is in one batch (inBatch): the newest line's.
       const change =
-        held || imported.added
+        held || adopted || imported.added
           ? (tx
               .select({ batch: schema.changes.batch })
               .from(schema.changes)
@@ -84,4 +94,77 @@ export function importSchwabFiles(
       }
     })
   )
+}
+
+/**
+ * Schwab's deposits and withdrawals that a rule transfer already put in the
+ * account as a leg it made (before the account had any of Schwab's rows, so
+ * it was still kept by hand), take that leg over: it gets the row's
+ * importedId, date and notes, so importTransactions skips the row and the
+ * money is in the account once, linked to the other side. The leg is the
+ * nearest by date within the transfer window with the same amount; answers
+ * how many were taken over.
+ */
+function adoptLegs(
+  tx: Tx,
+  actor: Actor,
+  account: Account,
+  rows: SchwabRow[]
+): number {
+  const moves = rows.filter(
+    (r) => r.payee === CASH_MOVES.in || r.payee === CASH_MOVES.out
+  )
+  if (!moves.length) return 0
+  const taken = new Set<number>()
+  for (const row of moves) {
+    const there = tx
+      .select({ id: schema.transactions.id })
+      .from(schema.transactions)
+      .where(
+        and(
+          eq(schema.transactions.accountId, account.id),
+          eq(schema.transactions.importedId, row.importedId)
+        )
+      )
+      .get()
+    if (there) continue
+    const leg = tx
+      .select({ id: schema.transactions.id, date: schema.transactions.date })
+      .from(schema.transactions)
+      .where(
+        and(
+          eq(schema.transactions.accountId, account.id),
+          isNull(schema.transactions.importedId),
+          isNotNull(schema.transactions.transferId),
+          eq(schema.transactions.amount, row.amount),
+          sql`${schema.transactions.date} between ${addDays(row.date, -MAX_DAYS)} and ${addDays(row.date, MAX_DAYS)}`
+        )
+      )
+      .orderBy(
+        sql`abs(julianday(${schema.transactions.date}) - julianday(${row.date}))`,
+        asc(schema.transactions.id)
+      )
+      .all()
+      .find((t) => !taken.has(t.id))
+    if (!leg) continue
+    taken.add(leg.id)
+    tx.update(schema.transactions)
+      .set({
+        importedId: row.importedId,
+        importedPayee: row.payee,
+        date: row.date,
+        notes: row.notes ?? "",
+        status: "cleared",
+      })
+      .where(eq(schema.transactions.id, leg.id))
+      .run()
+    logChange(tx, actor, {
+      action: "update",
+      entity: "transaction",
+      entityId: leg.id,
+      summary: `Matched ${money(row.amount, account.currency)} in ${account.name} on ${row.date} to Schwab's ${row.payee.toLowerCase()}`,
+      detail: `Matched to Schwab's ${row.payee.toLowerCase()} on ${row.date}`,
+    })
+  }
+  return taken.size
 }

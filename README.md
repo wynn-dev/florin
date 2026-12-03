@@ -238,8 +238,9 @@ then on its page choose ⋯ › Import Schwab files and drop one or both:
   plan deposit) come in at 0 with the shares in the notes. Cash moved in or
   out (MoneyLink, wires, journals) comes in as Deposit or Withdrawal, so a
   rule naming the Schwab account as its transfer account links your bank's
-  side to it (see Rules) once the account has rows from a transactions file;
-  import one before adding the rule. Rows have no Schwab id, so florin builds
+  side to it (see Rules), whichever arrives first: a bank row the rule sent
+  there before the account had any of Schwab's rows is taken over by
+  Schwab's Deposit or Withdrawal. Rows have no Schwab id, so florin builds
   one from each row; importing an overlapping date range again adds nothing
   twice.
 
