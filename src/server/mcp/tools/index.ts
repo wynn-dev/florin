@@ -17,6 +17,7 @@ import {
 import { listBankLinksTool, syncBanks } from "./banks"
 import { ibkrPull, ibkrStatus } from "./ibkr"
 import { overview } from "./overview"
+import { importSchwabFilesTool } from "./schwab"
 import {
   deletePayeesTool,
   listPayeesTool,
@@ -94,4 +95,5 @@ export const tools: FlorinTool[] = [
   // Connections
   ibkrStatus,
   ibkrPull,
+  importSchwabFilesTool,
 ]

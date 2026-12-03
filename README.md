@@ -5,7 +5,8 @@ calm web dashboard, a JSON API and an MCP server on one local port, over one
 SQLite file in `~/.florin`. It does a monthly plan per category with
 leftover carrying over, accounts in any currency, transfers, CSV import and
 four reports; it syncs your bank through [Enable Banking](https://enablebanking.com)
-and your Interactive Brokers account through IBKR Flex. Agents do most of the
+and your Interactive Brokers account through IBKR Flex, and imports a Schwab
+brokerage account from Schwab's own CSV downloads. Agents do most of the
 day-to-day work through its MCP server, and every change says who made it.
 
 ![Overview, light](docs/screenshots/overview-light.png)
@@ -219,6 +220,34 @@ florin says so in Settings; generate a new one in step 2 and Change it there.
 If the query lacks a section, florin names the section to tick. Disconnecting
 forgets the token and keeps the account and its history.
 
+## Import Schwab files
+
+A Schwab brokerage account (including Schwab One International) comes in from
+the two CSV files schwab.com lets you download; there is no connection to set
+up and nothing to renew. Add an investment account in US dollars, off budget,
+then on its page choose ⋯ › Import Schwab files and drop one or both:
+
+- **Positions** (Accounts › Positions › Export): replaces the account's
+  holdings (cash as a cash holding) and records the Positions Total as the
+  account's value on the file's "as of" date. Each import adds a point to the
+  value chart and net worth; the account is worth its latest value.
+- **Transactions** (Accounts › History, pick the dates, Export): trades read
+  "Bought 10 VTI" or "Sold 5 AAPL" with the price and fee in the notes;
+  dividends "VTI dividend", NRA withholding "VTI withholding tax", then
+  Interest and Fees; shares moved without money (journaled shares, a stock
+  plan deposit) come in at 0 with the shares in the notes. Cash moved in or
+  out (MoneyLink, wires, journals) comes in as Deposit or Withdrawal, so a
+  rule naming the Schwab account as its transfer account links your bank's
+  side to it (see Rules) once the account has rows from a transactions file;
+  import one before adding the rule. Rows have no Schwab id, so florin builds
+  one from each row; importing an overlapping date range again adds nothing
+  twice.
+
+Both files are read before anything is written, and the import is one
+Activity entry. If Schwab changes a file and a column florin needs is gone,
+the error names it. Agents do the same with the `import_schwab_files` tool.
+Long histories may need exporting in parts: Schwab caps an export's rows.
+
 ## Rules
 
 Rules name and categorise transactions from the bank's text. Each has a
@@ -245,15 +274,15 @@ overwrite, and removes payees it
 leaves empty.
 
 A rule with a transfer account makes a matching row a move to that account of
-your own. When the account is fed by a bank link or IBKR, florin links the row
+your own. When the account is fed by a bank link, IBKR or Schwab's files, florin links the row
 to the one unlinked row there that mirrors it: the other way round, the same
 amount (across currencies within 3% at the day's rate), within four days; the
 closest date wins, and two equally close link nothing. If that row hasn't
 arrived yet, the first stays a plain row (with the payee and category the
 rules gave it) and is linked when the other side comes in, so the other
 account needs no rule of its own. When the account is kept by hand, florin
-creates the other leg there. In an investment account only IBKR's deposits
-and withdrawals can be the other side, never trades, interest, dividends or
+creates the other leg there. In an investment account only the broker's deposits
+and withdrawals (IBKR's or Schwab's) can be the other side, never trades, interest, dividends or
 fees. As with any transfer, the row loses its category between two on-budget
 accounts and keeps it when the other account is off budget. Nothing is linked
 without a rule naming the account, and applying the rules never unlinks.
@@ -261,6 +290,7 @@ without a rule naming the account, and applying the rules never unlinks.
 | Pattern               | Category    | Transfer to         |
 | --------------------- | ----------- | ------------------- |
 | `interactive brokers` | Investments | Interactive Brokers |
+| `schwab`              | Investments | Schwab              |
 | `to savings pocket`   |             | Savings pocket      |
 
 Manage them in Settings › Rules or with the MCP tools
@@ -349,6 +379,10 @@ Flex service, so CI needs no keys.
   `node test/ibkr/fake-flex.ts 4799` and start florin with
   `FLORIN_IBKR_FLEX_URL=http://127.0.0.1:4799` (token `1234567890123456`,
   query `123456`). Fixtures are synthetic; never commit a real report.
+- `src/server/schwab/` – Schwab's Positions and Transactions CSV files: the
+  parsers (`csv.ts`) and the import (`index.ts`, API
+  `POST /api/accounts/:id/schwab`). Tests read synthetic files in
+  `test/fixtures/schwab/`; never commit a real export.
 - `src/server/secrets.ts` – connector credentials, kept in `config.json` (0600),
   never in the database or any API answer.
 - `src/server/enablebanking/` – bank sync: the Enable Banking client (JWT,
