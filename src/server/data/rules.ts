@@ -31,8 +31,10 @@ import {
   found,
   InvalidInput,
 } from "./validate"
+import { SCHWAB_ID_PREFIX } from "@/shared/schwab"
 import type { Database } from "../db"
 import type {
+  Account,
   Actor,
   ApplyRulesOptions,
   ApplyRulesResult,
@@ -441,12 +443,32 @@ type RuleTransfer = { id: number; accountId: number; linked?: number }
 /**
  * Makes row `id`, a plain row a rule makes a transfer to `accountId`, one:
  * linked to the one row there that mirrors it when the account is fed by a
- * connection (a bank link or the broker), its other leg created when the
+ * connection (a bank link or the broker) or by Schwab's files, its other leg created when the
  * account is kept by hand (across currencies at the day's rate). Nothing
  * when the account is closed or the row's own, when the row can't be a leg,
  * when no row there mirrors it yet or two do equally, or across currencies
  * without a rate. `dryRun` only answers; rows in `taken` are passed over.
  */
+/**
+ * Whether an account's rows come from a source of their own, so a rule
+ * transfer to it links to its row there instead of creating one: a
+ * connection (a bank or IBKR), or Schwab's files imported into it.
+ */
+function isFed(tx: Tx, account: Pick<Account, "id" | "provider">): boolean {
+  if (account.provider) return true
+  return !!tx
+    .select({ id: transactions.id })
+    .from(transactions)
+    .where(
+      and(
+        eq(transactions.accountId, account.id),
+        sql`${transactions.importedId} like ${SCHWAB_ID_PREFIX + "%"}`
+      )
+    )
+    .limit(1)
+    .get()
+}
+
 function transferByRule(
   tx: Tx,
   actor: Actor,
@@ -457,7 +479,7 @@ function transferByRule(
   const target = getAccount(accountId)
   const row = getTransaction(id, tx)
   if (target.closed || row.accountId === accountId) return null
-  if (target.provider) {
+  if (isFed(tx, target)) {
     const other = findMirror(tx, id, accountId, options.taken)
     if (other === null) return null
     if (!options.dryRun) linkPair(tx, actor, id, other)
@@ -477,7 +499,7 @@ function transferByRule(
 /**
  * New rows have arrived in `accountId` (a sync or an import): makes those a
  * rule makes transfers transfers, then, when the account is fed by a
- * connection, links the plain rows elsewhere still waiting for their other
+ * connection or by Schwab's files, links the plain rows elsewhere still waiting for their other
  * side there (a rule makes them transfers to it, and their dates are within
  * the day window of the new rows'). So whichever side arrives second
  * completes the link. Oldest first, so the same rows always give the same links.
@@ -495,7 +517,7 @@ export function transfersOnArrival(
   if (
     !arrived.length ||
     !list.some((r) => r.transferAccountId === accountId) ||
-    !getAccount(accountId).provider
+    !isFed(tx, getAccount(accountId))
   )
     return
   const dates = arrived.map((r) => r.date).sort()

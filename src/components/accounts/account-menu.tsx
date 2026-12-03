@@ -5,6 +5,7 @@ import { toast } from "sonner"
 import { accountQueries, useDeleteAccount, useUpdateAccount } from "./queries"
 import { useAfterClose } from "@/hooks/use-after-close"
 import type { Account } from "@/shared/types"
+import { ImportSchwabDialog } from "./import-schwab-dialog"
 import { ConnectBankDialog } from "@/components/connections/enable-banking/connect-bank-dialog"
 import { ImportCsvDialog } from "@/components/transactions/import-csv-dialog"
 import {
@@ -30,14 +31,15 @@ import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover"
 import { Spinner } from "@/components/ui/spinner"
 
 /**
- * An account's ⋯: Rename, Import CSV, Connect a bank / Disconnect, Close
+ * An account's ⋯: Rename, Import CSV (Import Schwab files for an investment
+ * account kept by hand), Connect a bank / Disconnect, Close
  * (or Reopen) account, Delete with the transaction count.
  */
 export function AccountMenu({ account }: { account: Account }) {
   const [renaming, setRenaming] = useState(false)
-  const [dialog, setDialog] = useState<"import" | "connect" | "delete" | null>(
-    null
-  )
+  const [dialog, setDialog] = useState<
+    "import" | "schwab" | "connect" | "delete" | null
+  >(null)
   const update = useUpdateAccount(account.id)
   const after = useAfterClose()
   const investment = account.type === "investment"
@@ -84,6 +86,11 @@ export function AccountMenu({ account }: { account: Account }) {
                 Import CSV
               </DropdownMenuItem>
             )}
+            {investment && !account.provider && (
+              <DropdownMenuItem onSelect={() => setDialog("schwab")}>
+                Import Schwab files
+              </DropdownMenuItem>
+            )}
             {account.provider ? (
               <DropdownMenuItem asChild>
                 <a
@@ -125,6 +132,11 @@ export function AccountMenu({ account }: { account: Account }) {
         open={dialog === "import"}
         onOpenChange={(open) => !open && setDialog(null)}
         accountId={account.id}
+      />
+      <ImportSchwabDialog
+        open={dialog === "schwab"}
+        onOpenChange={(open) => !open && setDialog(null)}
+        account={account}
       />
       <ConnectBankDialog
         open={dialog === "connect"}

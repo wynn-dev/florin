@@ -65,6 +65,7 @@ import { Route as ApiAccountsIdBalancesRouteImport } from './routes/api/accounts
 import { Route as ApiAccountsIdHoldingsRouteImport } from './routes/api/accounts/$id/holdings'
 import { Route as ApiAccountsIdImportRouteImport } from './routes/api/accounts/$id/import'
 import { Route as ApiAccountsIdImportPreviewRouteImport } from './routes/api/accounts/$id/import-preview'
+import { Route as ApiAccountsIdSchwabRouteImport } from './routes/api/accounts/$id/schwab'
 import { Route as ApiAccountsIdValuesRouteImport } from './routes/api/accounts/$id/values'
 import { Route as ApiActivityTransactionsIdRouteImport } from './routes/api/activity/transactions/$id'
 import { Route as ApiBudgetMonthIndexRouteImport } from './routes/api/budget/$month/index'
@@ -369,6 +370,11 @@ const ApiAccountsIdImportPreviewRoute =
     path: '/api/accounts/$id/import-preview',
     getParentRoute: () => rootRouteImport,
   } as any)
+const ApiAccountsIdSchwabRoute = ApiAccountsIdSchwabRouteImport.update({
+  id: '/api/accounts/$id/schwab',
+  path: '/api/accounts/$id/schwab',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiAccountsIdValuesRoute = ApiAccountsIdValuesRouteImport.update({
   id: '/api/accounts/$id/values',
   path: '/api/accounts/$id/values',
@@ -542,6 +548,7 @@ export interface FileRoutesByFullPath {
   '/api/accounts/$id/holdings': typeof ApiAccountsIdHoldingsRoute
   '/api/accounts/$id/import': typeof ApiAccountsIdImportRoute
   '/api/accounts/$id/import-preview': typeof ApiAccountsIdImportPreviewRoute
+  '/api/accounts/$id/schwab': typeof ApiAccountsIdSchwabRoute
   '/api/accounts/$id/values': typeof ApiAccountsIdValuesRoute
   '/api/activity/transactions/$id': typeof ApiActivityTransactionsIdRoute
   '/api/budget/$month/$categoryId': typeof ApiBudgetMonthCategoryIdRoute
@@ -620,6 +627,7 @@ export interface FileRoutesByTo {
   '/api/accounts/$id/holdings': typeof ApiAccountsIdHoldingsRoute
   '/api/accounts/$id/import': typeof ApiAccountsIdImportRoute
   '/api/accounts/$id/import-preview': typeof ApiAccountsIdImportPreviewRoute
+  '/api/accounts/$id/schwab': typeof ApiAccountsIdSchwabRoute
   '/api/accounts/$id/values': typeof ApiAccountsIdValuesRoute
   '/api/activity/transactions/$id': typeof ApiActivityTransactionsIdRoute
   '/api/budget/$month/$categoryId': typeof ApiBudgetMonthCategoryIdRoute
@@ -700,6 +708,7 @@ export interface FileRoutesById {
   '/api/accounts/$id/holdings': typeof ApiAccountsIdHoldingsRoute
   '/api/accounts/$id/import': typeof ApiAccountsIdImportRoute
   '/api/accounts/$id/import-preview': typeof ApiAccountsIdImportPreviewRoute
+  '/api/accounts/$id/schwab': typeof ApiAccountsIdSchwabRoute
   '/api/accounts/$id/values': typeof ApiAccountsIdValuesRoute
   '/api/activity/transactions/$id': typeof ApiActivityTransactionsIdRoute
   '/api/budget/$month/$categoryId': typeof ApiBudgetMonthCategoryIdRoute
@@ -780,6 +789,7 @@ export interface FileRouteTypes {
     | '/api/accounts/$id/holdings'
     | '/api/accounts/$id/import'
     | '/api/accounts/$id/import-preview'
+    | '/api/accounts/$id/schwab'
     | '/api/accounts/$id/values'
     | '/api/activity/transactions/$id'
     | '/api/budget/$month/$categoryId'
@@ -858,6 +868,7 @@ export interface FileRouteTypes {
     | '/api/accounts/$id/holdings'
     | '/api/accounts/$id/import'
     | '/api/accounts/$id/import-preview'
+    | '/api/accounts/$id/schwab'
     | '/api/accounts/$id/values'
     | '/api/activity/transactions/$id'
     | '/api/budget/$month/$categoryId'
@@ -937,6 +948,7 @@ export interface FileRouteTypes {
     | '/api/accounts/$id/holdings'
     | '/api/accounts/$id/import'
     | '/api/accounts/$id/import-preview'
+    | '/api/accounts/$id/schwab'
     | '/api/accounts/$id/values'
     | '/api/activity/transactions/$id'
     | '/api/budget/$month/$categoryId'
@@ -1007,6 +1019,7 @@ export interface RootRouteChildren {
   ApiAccountsIdHoldingsRoute: typeof ApiAccountsIdHoldingsRoute
   ApiAccountsIdImportRoute: typeof ApiAccountsIdImportRoute
   ApiAccountsIdImportPreviewRoute: typeof ApiAccountsIdImportPreviewRoute
+  ApiAccountsIdSchwabRoute: typeof ApiAccountsIdSchwabRoute
   ApiAccountsIdValuesRoute: typeof ApiAccountsIdValuesRoute
   ApiActivityTransactionsIdRoute: typeof ApiActivityTransactionsIdRoute
   ApiBudgetMonthCategoryIdRoute: typeof ApiBudgetMonthCategoryIdRoute
@@ -1425,6 +1438,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiAccountsIdImportPreviewRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/accounts/$id/schwab': {
+      id: '/api/accounts/$id/schwab'
+      path: '/api/accounts/$id/schwab'
+      fullPath: '/api/accounts/$id/schwab'
+      preLoaderRoute: typeof ApiAccountsIdSchwabRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/accounts/$id/values': {
       id: '/api/accounts/$id/values'
       path: '/api/accounts/$id/values'
@@ -1649,6 +1669,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiAccountsIdHoldingsRoute: ApiAccountsIdHoldingsRoute,
   ApiAccountsIdImportRoute: ApiAccountsIdImportRoute,
   ApiAccountsIdImportPreviewRoute: ApiAccountsIdImportPreviewRoute,
+  ApiAccountsIdSchwabRoute: ApiAccountsIdSchwabRoute,
   ApiAccountsIdValuesRoute: ApiAccountsIdValuesRoute,
   ApiActivityTransactionsIdRoute: ApiActivityTransactionsIdRoute,
   ApiBudgetMonthCategoryIdRoute: ApiBudgetMonthCategoryIdRoute,
