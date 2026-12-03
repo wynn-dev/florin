@@ -4,10 +4,12 @@
 // (rules, duplicate-skipping, transfers on arrival). No connector: the
 // account's provider stays empty and the person downloads the files when
 // they want it brought up to date.
-import { and, asc, desc, eq, isNotNull, isNull, sql } from "drizzle-orm"
+import { and, asc, desc, eq, isNull, sql } from "drizzle-orm"
+import { alias } from "drizzle-orm/sqlite-core"
 import { db, schema } from "../db"
 import {
   MAX_DAYS,
+  RATE_SLACK,
   addDays,
   getAccount,
   importTransactions,
@@ -26,6 +28,10 @@ import type { Account, Actor } from "@/shared/types"
 import type { SchwabFiles, SchwabImportResult } from "@/shared/schwab"
 
 type Tx = Parameters<Parameters<Database["transaction"]>[0]>[0]
+
+/** A leg's other side and its account, for adoptLegs. */
+const other = alias(schema.transactions, "other_leg")
+const otherAccount = alias(schema.accounts, "other_account")
 
 /**
  * Imports Schwab's Positions CSV, Transactions CSV, or both, into an
@@ -102,8 +108,10 @@ export function importSchwabFiles(
  * it was still kept by hand), take that leg over: it gets the row's
  * importedId, date and notes, so importTransactions skips the row and the
  * money is in the account once, linked to the other side. The leg is the
- * nearest by date within the transfer window with the same amount; answers
- * how many were taken over.
+ * nearest by date within the transfer window with the same amount, or, when
+ * the other side is in another currency (made at the day's rate, while the
+ * money arrived at the bank's), within 3% of it, and then takes Schwab's
+ * amount. Answers how many were taken over.
  */
 function adoptLegs(
   tx: Tx,
@@ -129,23 +137,38 @@ function adoptLegs(
       .get()
     if (there) continue
     const leg = tx
-      .select({ id: schema.transactions.id, date: schema.transactions.date })
+      .select({
+        id: schema.transactions.id,
+        amount: schema.transactions.amount,
+        currency: otherAccount.currency,
+      })
       .from(schema.transactions)
+      .innerJoin(other, eq(other.id, schema.transactions.transferId))
+      .innerJoin(otherAccount, eq(otherAccount.id, other.accountId))
       .where(
         and(
           eq(schema.transactions.accountId, account.id),
           isNull(schema.transactions.importedId),
-          isNotNull(schema.transactions.transferId),
-          eq(schema.transactions.amount, row.amount),
+          row.amount > 0
+            ? sql`${schema.transactions.amount} > 0`
+            : sql`${schema.transactions.amount} < 0`,
           sql`${schema.transactions.date} between ${addDays(row.date, -MAX_DAYS)} and ${addDays(row.date, MAX_DAYS)}`
         )
       )
       .orderBy(
         sql`abs(julianday(${schema.transactions.date}) - julianday(${row.date}))`,
+        sql`abs(${schema.transactions.amount} - ${row.amount})`,
         asc(schema.transactions.id)
       )
       .all()
-      .find((t) => !taken.has(t.id))
+      .find(
+        (t) =>
+          !taken.has(t.id) &&
+          (t.currency === account.currency
+            ? t.amount === row.amount
+            : Math.abs(t.amount - row.amount) <=
+              RATE_SLACK * Math.abs(row.amount))
+      )
     if (!leg) continue
     taken.add(leg.id)
     tx.update(schema.transactions)
@@ -153,6 +176,7 @@ function adoptLegs(
         importedId: row.importedId,
         importedPayee: row.payee,
         date: row.date,
+        amount: row.amount,
         notes: row.notes ?? "",
         status: "cleared",
       })

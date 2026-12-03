@@ -275,4 +275,51 @@ describe("a rule transfer that arrives before any of Schwab's rows", () => {
     ).toMatchObject({ added: 0, skipped: 1 })
     expect(rows(fresh)).toHaveLength(1)
   })
+
+  test("across currencies, it takes over the leg made at the day's rate and keeps Schwab's amount", () => {
+    const fresh = data.createAccount("person", {
+      name: "Schwab Two",
+      type: "investment",
+      currency: "USD",
+      onBudget: false,
+    }).id
+    const euros = data.createAccount("person", {
+      name: "Euro current",
+      type: "checking",
+    }).id
+    data.linkAccount("person", euros, {
+      provider: "enablebanking",
+      externalId: "eur",
+    })
+    importSchwabFiles("person", fresh, { transactions: HEADER + "\n" })
+    data.saveRules("person", [
+      { pattern: "to schwab two", transferAccountId: fresh },
+    ])
+    data.importTransactions("bank-sync:Test Bank", euros, [
+      {
+        importedId: "e1",
+        date: "2026-11-26",
+        amount: -87_000,
+        payee: "Transfer to Schwab Two",
+      },
+    ])
+    // The leg made at the day's rate (1.16): $1,009.20.
+    expect(rows(fresh).map((t) => t.amount)).toEqual([100_920])
+    // The bank's own rate gave $1,000.00.
+    importSchwabFiles("person", fresh, {
+      transactions: [
+        HEADER,
+        `"11/27/2026","Wire Funds Received","","WIRE","","","","$1,000.00"`,
+      ].join("\n"),
+    })
+    expect(rows(fresh)).toHaveLength(1)
+    const [leg] = rows(fresh)
+    expect(leg).toMatchObject({
+      amount: 100_000,
+      importedPayee: "Deposit",
+      transferAccountId: euros,
+    })
+    const out = rows(euros).find((t) => t.importedId === "e1")!
+    expect(out).toMatchObject({ amount: -87_000, transferId: leg.id })
+  })
 })

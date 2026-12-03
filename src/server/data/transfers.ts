@@ -127,7 +127,7 @@ export type TransferSuggestion = {
 /** How far apart the two dates of a likely pair may be. */
 export const MAX_DAYS = 4
 /** How far apart, as a share, two amounts in different currencies may be at the day's rate. */
-const RATE_SLACK = 0.03
+export const RATE_SLACK = 0.03
 
 /**
  * Rows that can be a leg of a transfer: plain (not a transfer), not empty,
