@@ -379,4 +379,69 @@ describe("the SnapTrade connector", () => {
     expect(status.lastError).toBeNull()
     expect(rows(id).map((r) => r.amount)).toEqual([10000, 10000])
   })
+
+  test("SnapTrade's deposits take over the rule's transfer legs one to one, days apart", async () => {
+    const schwab = data.createAccount("person", {
+      name: "Schwab One",
+      type: "investment",
+      currency: "USD",
+      onBudget: false,
+    }).id
+    const bank = data.createAccount("person", {
+      name: "Dollar current",
+      type: "checking",
+      currency: "USD",
+    }).id
+    data.linkAccount("person", bank, {
+      provider: "enablebanking",
+      externalId: "usd",
+    })
+    data.saveRules("person", [
+      { pattern: "to schwab one", transferAccountId: schwab },
+    ])
+    // Two $100 transfers from the bank three days apart: the rule makes a
+    // leg in Schwab One for each, on the bank's dates.
+    data.importTransactions("bank-sync:Test Bank", bank, [
+      {
+        importedId: "b1",
+        date: "2026-11-01",
+        amount: -10_000,
+        payee: "Transfer to Schwab One",
+      },
+      {
+        importedId: "b2",
+        date: "2026-11-04",
+        amount: -10_000,
+        payee: "Transfer to Schwab One",
+      },
+    ])
+    expect(rows(schwab)).toHaveLength(2)
+    const deposit = (transaction_id: string, date: string) => ({
+      transaction_id,
+      type: "CONTRIBUTION",
+      date,
+      description: "Tfr EXAMPLE BANK, A HOLDER",
+      instrument: null,
+      priced_in: { kind: "cash", code: "USD" },
+      amount: "100",
+      price: null,
+      units: "0",
+      fee: "0",
+    })
+    // The brokerage books each two days after the bank sent it.
+    fake.activities = [
+      deposit("t-dep-1", "2026-11-03T00:00:00Z"),
+      deposit("t-dep-2", "2026-11-06T00:00:00Z"),
+    ]
+    const status = await connectSnapTrade("person", {
+      ...keys,
+      snaptradeAccountId: FAKE_ACCOUNT,
+      accountId: schwab,
+    })
+    expect(status.lastError).toBeNull()
+    expect(rows(schwab).map((r) => [r.date, r.amount])).toEqual([
+      ["2026-11-03", 10_000],
+      ["2026-11-06", 10_000],
+    ])
+  })
 })
