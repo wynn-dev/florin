@@ -226,7 +226,13 @@ export function deleteAccount(actor: Actor, id: number): void {
   })
 }
 
-/** Marks an account as owned by a connector (Enable Banking or IBKR), or unlinks it with null. */
+const PROVIDER_NAMES: Record<NonNullable<Account["provider"]>, string> = {
+  enablebanking: "Enable Banking",
+  ibkr: "Interactive Brokers",
+  snaptrade: "SnapTrade",
+}
+
+/** Marks an account as owned by a connector (Enable Banking, IBKR or SnapTrade), or unlinks it with null. */
 export function linkAccount(
   actor: Actor,
   id: number,
@@ -246,7 +252,7 @@ export function linkAccount(
       entity: "account",
       entityId: id,
       summary: link.provider
-        ? `Linked ${account.name} to ${link.provider === "ibkr" ? "Interactive Brokers" : "Enable Banking"}`
+        ? `Linked ${account.name} to ${PROVIDER_NAMES[link.provider]}`
         : `Unlinked ${account.name}`,
     })
   })

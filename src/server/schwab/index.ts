@@ -107,21 +107,24 @@ export function importSchwabFiles(
  * account as a leg it made (before the account had any of Schwab's rows, so
  * it was still kept by hand), take that leg over: it gets the row's
  * importedId, date and notes, so importTransactions skips the row and the
- * money is in the account once, linked to the other side. The leg is the
- * nearest by date within the transfer window with the same amount, or, when
+ * money is in the account once, linked to the other side. Oldest first on
+ * both sides, a row takes the oldest free leg within the transfer window
+ * with the same amount (so a few days' delay pairs one to one), or, when
  * the other side is in another currency (made at the day's rate, while the
  * money arrived at the bank's), within 3% of it, and then takes Schwab's
- * amount. Answers how many were taken over.
+ * amount. Answers how many were taken over. The SnapTrade connector uses
+ * it too, naming its brokerage as the `source`.
  */
-function adoptLegs(
+export function adoptLegs(
   tx: Tx,
   actor: Actor,
   account: Account,
-  rows: SchwabRow[]
+  rows: SchwabRow[],
+  source = "Schwab"
 ): number {
-  const moves = rows.filter(
-    (r) => r.payee === CASH_MOVES.in || r.payee === CASH_MOVES.out
-  )
+  const moves = rows
+    .filter((r) => r.payee === CASH_MOVES.in || r.payee === CASH_MOVES.out)
+    .sort((x, y) => x.date.localeCompare(y.date))
   if (!moves.length) return 0
   const taken = new Set<number>()
   for (const row of moves) {
@@ -156,7 +159,7 @@ function adoptLegs(
         )
       )
       .orderBy(
-        sql`abs(julianday(${schema.transactions.date}) - julianday(${row.date}))`,
+        asc(schema.transactions.date),
         sql`abs(${schema.transactions.amount} - ${row.amount})`,
         asc(schema.transactions.id)
       )
@@ -186,8 +189,8 @@ function adoptLegs(
       action: "update",
       entity: "transaction",
       entityId: leg.id,
-      summary: `Matched ${money(row.amount, account.currency)} in ${account.name} on ${row.date} to Schwab's ${row.payee.toLowerCase()}`,
-      detail: `Matched to Schwab's ${row.payee.toLowerCase()} on ${row.date}`,
+      summary: `Matched ${money(row.amount, account.currency)} in ${account.name} on ${row.date} to ${source}'s ${row.payee.toLowerCase()}`,
+      detail: `Matched to ${source}'s ${row.payee.toLowerCase()} on ${row.date}`,
     })
   }
   return taken.size

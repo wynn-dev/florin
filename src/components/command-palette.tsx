@@ -86,6 +86,9 @@ export function CommandPalette() {
     const results = await Promise.allSettled(connections.map((c) => c.run()))
     void queryClient.invalidateQueries({ queryKey: ["enable-banking"] })
     void queryClient.invalidateQueries({ queryKey: ["connections", "ibkr"] })
+    void queryClient.invalidateQueries({
+      queryKey: ["connections", "snaptrade"],
+    })
     const failed = results.find((r) => r.status === "rejected")
     if (failed) toast.error((failed.reason as Error).message)
   }

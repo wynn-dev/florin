@@ -469,6 +469,7 @@ function MapStep({
         !a.closed &&
         a.currency === row.currency &&
         a.provider !== "ibkr" &&
+        a.provider !== "snaptrade" &&
         (!taken.has(a.id) || a.id === row.suggestedAccountId)
     )
   const initial = (row: BankAccount, i: number): Choice => {

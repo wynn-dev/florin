@@ -49,7 +49,7 @@ export type Page<T> = { items: T[]; total: number }
 
 export type AccountType =
   "checking" | "savings" | "credit" | "cash" | "investment" | "loan"
-export type Provider = "enablebanking" | "ibkr"
+export type Provider = "enablebanking" | "ibkr" | "snaptrade"
 export type TransactionStatus = "pending" | "cleared"
 
 export type Settings = {

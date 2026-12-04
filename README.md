@@ -5,8 +5,9 @@ calm web dashboard, a JSON API and an MCP server on one local port, over one
 SQLite file in `~/.florin`. It does a monthly plan per category with
 leftover carrying over, accounts in any currency, transfers, CSV import and
 four reports; it syncs your bank through [Enable Banking](https://enablebanking.com)
-and your Interactive Brokers account through IBKR Flex, and imports a Schwab
-brokerage account from Schwab's own CSV downloads. Agents do most of the
+and your Interactive Brokers account through IBKR Flex, and a Schwab
+brokerage account through [SnapTrade](https://snaptrade.com) or from Schwab's
+own CSV downloads. Agents do most of the
 day-to-day work through its MCP server, and every change says who made it.
 
 ![Overview, light](docs/screenshots/overview-light.png)
@@ -143,8 +144,8 @@ get a version that can.
 Everything florin keeps is in one folder, `~/.florin` (or `FLORIN_HOME`):
 `florin.db` (the SQLite database), `config.json` (the password hash, the
 session secret and connector credentials, readable only by you) and, on macOS,
-`logs/`. Back up that folder to back up florin; `config.json` holds your bank
-and IBKR credentials, so keep the backup private.
+`logs/`. Back up that folder to back up florin; `config.json` holds your bank,
+IBKR and SnapTrade credentials, so keep the backup private.
 
 Settings › General › Export gives you the same without the folder:
 **Download CSV** (every transaction, oldest first, amounts as plain decimals)
@@ -266,6 +267,30 @@ Activity entry. If Schwab changes a file and a column florin needs is gone,
 the error names it. Agents do the same with the `import_schwab_files` tool.
 Long histories may need exporting in parts: Schwab caps an export's rows.
 
+## Sync Schwab through SnapTrade
+
+SnapTrade's free Personal plan reads your Schwab account for florin, so it
+stays up to date without downloading files: once a day, and whenever you
+press Sync now, florin replaces the account's holdings, records its value for
+the day and adds new transactions, named as with Schwab's files (Bought,
+Sold, dividend, withholding tax, Interest, Fees, Deposit, Withdrawal).
+
+1. Sign up at [snaptrade.com](https://snaptrade.com) for the **Personal**
+   plan and turn on two-factor authentication.
+2. In SnapTrade's dashboard, open **Connections** and link Schwab.
+3. Open **API Key** and copy the **Client ID** and the **Consumer Key**.
+4. In florin: Settings › Connections › SnapTrade › Connect, paste both and
+   choose Next.
+5. Pick the account to keep it in: an investment account already filled from
+   Schwab's files (its rows stay; florin adds only the ones it lacks), or a
+   new one. florin checks the keys with SnapTrade before it keeps them, then
+   syncs right away.
+
+SnapTrade's data is end of day. When SnapTrade loses its link to Schwab,
+florin says so on the account and in Settings: reconnect Schwab under
+Connections in SnapTrade's dashboard and florin picks up again on its own.
+Disconnecting forgets the keys and keeps the account and its history.
+
 ## Rules
 
 Rules name and categorise transactions from the bank's text. Each has a
@@ -374,8 +399,8 @@ all on every pull request.
 `pnpm florin seed-demo` fills an empty florin with eighteen months of sample
 data (the screenshots above come from it). To test bank sync for real, use an
 Enable Banking **sandbox** application and its mock banks, never a production
-one; the tests themselves run against a fake Enable Banking and a fake IBKR
-Flex service, so CI needs no keys.
+one; the tests themselves run against a fake Enable Banking, a fake IBKR
+Flex service and a fake SnapTrade, so CI needs no keys.
 
 ### Layout
 
@@ -401,6 +426,12 @@ Flex service, so CI needs no keys.
   parsers (`csv.ts`) and the import (`index.ts`, API
   `POST /api/accounts/:id/schwab`). Tests read synthetic files in
   `test/fixtures/schwab/`; never commit a real export.
+- `src/server/snaptrade/` – the SnapTrade connector: the signed client, the
+  mapping to holdings and rows (`map.ts`) and the sync (job `snaptrade`, API
+  under `/api/connections/snaptrade`). Tests run it against a fake SnapTrade
+  (`test/snaptrade/fake-snaptrade.ts`); for development, run
+  `node test/snaptrade/fake-snaptrade.ts 4791` and start florin with
+  `FLORIN_SNAPTRADE_URL=http://127.0.0.1:4791`, using the keys in that file.
 - `src/server/secrets.ts` – connector credentials, kept in `config.json` (0600),
   never in the database or any API answer.
 - `src/server/enablebanking/` – bank sync: the Enable Banking client (JWT,

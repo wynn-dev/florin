@@ -581,9 +581,9 @@ export async function mapAccounts(
           `${account.name} is in ${account.currency}, but ${row.name} is in ${row.currency}.`
         )
       }
-      if (account.provider === "ibkr")
+      if (account.provider === "ibkr" || account.provider === "snaptrade")
         throw new InvalidInput(
-          `${account.name} is an Interactive Brokers account.`
+          `${account.name} is kept up to date by ${account.provider === "ibkr" ? "Interactive Brokers" : "SnapTrade"}.`
         )
       const other = db()
         .select({ id: ebAccounts.id })

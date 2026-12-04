@@ -94,7 +94,7 @@ export function AccountMenu({ account }: { account: Account }) {
             {account.provider ? (
               <DropdownMenuItem asChild>
                 <a
-                  href={`/settings?section=connections#${account.provider === "ibkr" ? "ibkr" : "enable-banking"}`}
+                  href={`/settings?section=connections#${account.provider === "enablebanking" ? "enable-banking" : account.provider}`}
                 >
                   Disconnect
                 </a>

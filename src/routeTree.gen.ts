@@ -81,6 +81,9 @@ import { Route as ApiConnectionsEnableBankingIntervalRouteImport } from './route
 import { Route as ApiConnectionsEnableBankingSyncRouteImport } from './routes/api/connections/enable-banking/sync'
 import { Route as ApiConnectionsIbkrIndexRouteImport } from './routes/api/connections/ibkr/index'
 import { Route as ApiConnectionsIbkrPullRouteImport } from './routes/api/connections/ibkr/pull'
+import { Route as ApiConnectionsSnaptradeIndexRouteImport } from './routes/api/connections/snaptrade/index'
+import { Route as ApiConnectionsSnaptradeAccountsRouteImport } from './routes/api/connections/snaptrade/accounts'
+import { Route as ApiConnectionsSnaptradeSyncRouteImport } from './routes/api/connections/snaptrade/sync'
 import { Route as ApiJobsNameRunRouteImport } from './routes/api/jobs/$name/run'
 import { Route as ApiPayeesIdIndexRouteImport } from './routes/api/payees/$id/index'
 import { Route as ApiPayeesIdMergeRouteImport } from './routes/api/payees/$id/merge'
@@ -459,6 +462,24 @@ const ApiConnectionsIbkrPullRoute = ApiConnectionsIbkrPullRouteImport.update({
   path: '/api/connections/ibkr/pull',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiConnectionsSnaptradeIndexRoute =
+  ApiConnectionsSnaptradeIndexRouteImport.update({
+    id: '/api/connections/snaptrade/',
+    path: '/api/connections/snaptrade/',
+    getParentRoute: () => rootRouteImport,
+  } as any)
+const ApiConnectionsSnaptradeAccountsRoute =
+  ApiConnectionsSnaptradeAccountsRouteImport.update({
+    id: '/api/connections/snaptrade/accounts',
+    path: '/api/connections/snaptrade/accounts',
+    getParentRoute: () => rootRouteImport,
+  } as any)
+const ApiConnectionsSnaptradeSyncRoute =
+  ApiConnectionsSnaptradeSyncRouteImport.update({
+    id: '/api/connections/snaptrade/sync',
+    path: '/api/connections/snaptrade/sync',
+    getParentRoute: () => rootRouteImport,
+  } as any)
 const ApiJobsNameRunRoute = ApiJobsNameRunRouteImport.update({
   id: '/api/jobs/$name/run',
   path: '/api/jobs/$name/run',
@@ -573,12 +594,15 @@ export interface FileRoutesByFullPath {
   '/api/connections/enable-banking/interval': typeof ApiConnectionsEnableBankingIntervalRoute
   '/api/connections/enable-banking/sync': typeof ApiConnectionsEnableBankingSyncRoute
   '/api/connections/ibkr/pull': typeof ApiConnectionsIbkrPullRoute
+  '/api/connections/snaptrade/accounts': typeof ApiConnectionsSnaptradeAccountsRoute
+  '/api/connections/snaptrade/sync': typeof ApiConnectionsSnaptradeSyncRoute
   '/api/jobs/$name/run': typeof ApiJobsNameRunRoute
   '/api/payees/$id/merge': typeof ApiPayeesIdMergeRoute
   '/api/accounts/$id/': typeof ApiAccountsIdIndexRoute
   '/api/budget/$month/': typeof ApiBudgetMonthIndexRoute
   '/api/connections/enable-banking/': typeof ApiConnectionsEnableBankingIndexRoute
   '/api/connections/ibkr/': typeof ApiConnectionsIbkrIndexRoute
+  '/api/connections/snaptrade/': typeof ApiConnectionsSnaptradeIndexRoute
   '/api/payees/$id/': typeof ApiPayeesIdIndexRoute
   '/api/connections/enable-banking/links/': typeof ApiConnectionsEnableBankingLinksIndexRoute
   '/api/connections/enable-banking/links/$id/accounts': typeof ApiConnectionsEnableBankingLinksIdAccountsRoute
@@ -654,12 +678,15 @@ export interface FileRoutesByTo {
   '/api/connections/enable-banking/interval': typeof ApiConnectionsEnableBankingIntervalRoute
   '/api/connections/enable-banking/sync': typeof ApiConnectionsEnableBankingSyncRoute
   '/api/connections/ibkr/pull': typeof ApiConnectionsIbkrPullRoute
+  '/api/connections/snaptrade/accounts': typeof ApiConnectionsSnaptradeAccountsRoute
+  '/api/connections/snaptrade/sync': typeof ApiConnectionsSnaptradeSyncRoute
   '/api/jobs/$name/run': typeof ApiJobsNameRunRoute
   '/api/payees/$id/merge': typeof ApiPayeesIdMergeRoute
   '/api/accounts/$id': typeof ApiAccountsIdIndexRoute
   '/api/budget/$month': typeof ApiBudgetMonthIndexRoute
   '/api/connections/enable-banking': typeof ApiConnectionsEnableBankingIndexRoute
   '/api/connections/ibkr': typeof ApiConnectionsIbkrIndexRoute
+  '/api/connections/snaptrade': typeof ApiConnectionsSnaptradeIndexRoute
   '/api/payees/$id': typeof ApiPayeesIdIndexRoute
   '/api/connections/enable-banking/links': typeof ApiConnectionsEnableBankingLinksIndexRoute
   '/api/connections/enable-banking/links/$id/accounts': typeof ApiConnectionsEnableBankingLinksIdAccountsRoute
@@ -737,12 +764,15 @@ export interface FileRoutesById {
   '/api/connections/enable-banking/interval': typeof ApiConnectionsEnableBankingIntervalRoute
   '/api/connections/enable-banking/sync': typeof ApiConnectionsEnableBankingSyncRoute
   '/api/connections/ibkr/pull': typeof ApiConnectionsIbkrPullRoute
+  '/api/connections/snaptrade/accounts': typeof ApiConnectionsSnaptradeAccountsRoute
+  '/api/connections/snaptrade/sync': typeof ApiConnectionsSnaptradeSyncRoute
   '/api/jobs/$name/run': typeof ApiJobsNameRunRoute
   '/api/payees/$id/merge': typeof ApiPayeesIdMergeRoute
   '/api/accounts/$id/': typeof ApiAccountsIdIndexRoute
   '/api/budget/$month/': typeof ApiBudgetMonthIndexRoute
   '/api/connections/enable-banking/': typeof ApiConnectionsEnableBankingIndexRoute
   '/api/connections/ibkr/': typeof ApiConnectionsIbkrIndexRoute
+  '/api/connections/snaptrade/': typeof ApiConnectionsSnaptradeIndexRoute
   '/api/payees/$id/': typeof ApiPayeesIdIndexRoute
   '/api/connections/enable-banking/links/': typeof ApiConnectionsEnableBankingLinksIndexRoute
   '/api/connections/enable-banking/links/$id/accounts': typeof ApiConnectionsEnableBankingLinksIdAccountsRoute
@@ -820,12 +850,15 @@ export interface FileRouteTypes {
     | '/api/connections/enable-banking/interval'
     | '/api/connections/enable-banking/sync'
     | '/api/connections/ibkr/pull'
+    | '/api/connections/snaptrade/accounts'
+    | '/api/connections/snaptrade/sync'
     | '/api/jobs/$name/run'
     | '/api/payees/$id/merge'
     | '/api/accounts/$id/'
     | '/api/budget/$month/'
     | '/api/connections/enable-banking/'
     | '/api/connections/ibkr/'
+    | '/api/connections/snaptrade/'
     | '/api/payees/$id/'
     | '/api/connections/enable-banking/links/'
     | '/api/connections/enable-banking/links/$id/accounts'
@@ -901,12 +934,15 @@ export interface FileRouteTypes {
     | '/api/connections/enable-banking/interval'
     | '/api/connections/enable-banking/sync'
     | '/api/connections/ibkr/pull'
+    | '/api/connections/snaptrade/accounts'
+    | '/api/connections/snaptrade/sync'
     | '/api/jobs/$name/run'
     | '/api/payees/$id/merge'
     | '/api/accounts/$id'
     | '/api/budget/$month'
     | '/api/connections/enable-banking'
     | '/api/connections/ibkr'
+    | '/api/connections/snaptrade'
     | '/api/payees/$id'
     | '/api/connections/enable-banking/links'
     | '/api/connections/enable-banking/links/$id/accounts'
@@ -983,12 +1019,15 @@ export interface FileRouteTypes {
     | '/api/connections/enable-banking/interval'
     | '/api/connections/enable-banking/sync'
     | '/api/connections/ibkr/pull'
+    | '/api/connections/snaptrade/accounts'
+    | '/api/connections/snaptrade/sync'
     | '/api/jobs/$name/run'
     | '/api/payees/$id/merge'
     | '/api/accounts/$id/'
     | '/api/budget/$month/'
     | '/api/connections/enable-banking/'
     | '/api/connections/ibkr/'
+    | '/api/connections/snaptrade/'
     | '/api/payees/$id/'
     | '/api/connections/enable-banking/links/'
     | '/api/connections/enable-banking/links/$id/accounts'
@@ -1056,12 +1095,15 @@ export interface RootRouteChildren {
   ApiConnectionsEnableBankingIntervalRoute: typeof ApiConnectionsEnableBankingIntervalRoute
   ApiConnectionsEnableBankingSyncRoute: typeof ApiConnectionsEnableBankingSyncRoute
   ApiConnectionsIbkrPullRoute: typeof ApiConnectionsIbkrPullRoute
+  ApiConnectionsSnaptradeAccountsRoute: typeof ApiConnectionsSnaptradeAccountsRoute
+  ApiConnectionsSnaptradeSyncRoute: typeof ApiConnectionsSnaptradeSyncRoute
   ApiJobsNameRunRoute: typeof ApiJobsNameRunRoute
   ApiPayeesIdMergeRoute: typeof ApiPayeesIdMergeRoute
   ApiAccountsIdIndexRoute: typeof ApiAccountsIdIndexRoute
   ApiBudgetMonthIndexRoute: typeof ApiBudgetMonthIndexRoute
   ApiConnectionsEnableBankingIndexRoute: typeof ApiConnectionsEnableBankingIndexRoute
   ApiConnectionsIbkrIndexRoute: typeof ApiConnectionsIbkrIndexRoute
+  ApiConnectionsSnaptradeIndexRoute: typeof ApiConnectionsSnaptradeIndexRoute
   ApiPayeesIdIndexRoute: typeof ApiPayeesIdIndexRoute
   ApiConnectionsEnableBankingLinksIndexRoute: typeof ApiConnectionsEnableBankingLinksIndexRoute
   ApiConnectionsEnableBankingLinksIdAccountsRoute: typeof ApiConnectionsEnableBankingLinksIdAccountsRoute
@@ -1576,6 +1618,27 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiConnectionsIbkrPullRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/connections/snaptrade/': {
+      id: '/api/connections/snaptrade/'
+      path: '/api/connections/snaptrade'
+      fullPath: '/api/connections/snaptrade/'
+      preLoaderRoute: typeof ApiConnectionsSnaptradeIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/connections/snaptrade/accounts': {
+      id: '/api/connections/snaptrade/accounts'
+      path: '/api/connections/snaptrade/accounts'
+      fullPath: '/api/connections/snaptrade/accounts'
+      preLoaderRoute: typeof ApiConnectionsSnaptradeAccountsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/connections/snaptrade/sync': {
+      id: '/api/connections/snaptrade/sync'
+      path: '/api/connections/snaptrade/sync'
+      fullPath: '/api/connections/snaptrade/sync'
+      preLoaderRoute: typeof ApiConnectionsSnaptradeSyncRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/jobs/$name/run': {
       id: '/api/jobs/$name/run'
       path: '/api/jobs/$name/run'
@@ -1724,12 +1787,15 @@ const rootRouteChildren: RootRouteChildren = {
     ApiConnectionsEnableBankingIntervalRoute,
   ApiConnectionsEnableBankingSyncRoute: ApiConnectionsEnableBankingSyncRoute,
   ApiConnectionsIbkrPullRoute: ApiConnectionsIbkrPullRoute,
+  ApiConnectionsSnaptradeAccountsRoute: ApiConnectionsSnaptradeAccountsRoute,
+  ApiConnectionsSnaptradeSyncRoute: ApiConnectionsSnaptradeSyncRoute,
   ApiJobsNameRunRoute: ApiJobsNameRunRoute,
   ApiPayeesIdMergeRoute: ApiPayeesIdMergeRoute,
   ApiAccountsIdIndexRoute: ApiAccountsIdIndexRoute,
   ApiBudgetMonthIndexRoute: ApiBudgetMonthIndexRoute,
   ApiConnectionsEnableBankingIndexRoute: ApiConnectionsEnableBankingIndexRoute,
   ApiConnectionsIbkrIndexRoute: ApiConnectionsIbkrIndexRoute,
+  ApiConnectionsSnaptradeIndexRoute: ApiConnectionsSnaptradeIndexRoute,
   ApiPayeesIdIndexRoute: ApiPayeesIdIndexRoute,
   ApiConnectionsEnableBankingLinksIndexRoute:
     ApiConnectionsEnableBankingLinksIndexRoute,

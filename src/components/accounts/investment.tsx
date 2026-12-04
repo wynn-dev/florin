@@ -79,6 +79,8 @@ export function InvestmentAccount({ account }: { account: Account }) {
   const changeShare = first?.value ? change / first.value : 0
   const daily = range === "1M" || range === "3M"
   const foreign = currency && account.currency !== currency
+  const connector =
+    account.provider === "ibkr" || account.provider === "snaptrade"
 
   return (
     <div className="flex flex-col gap-8">
@@ -119,14 +121,14 @@ export function InvestmentAccount({ account }: { account: Account }) {
               </TooltipContent>
             </Tooltip>
           )}
-          {account.provider !== "ibkr" && (
+          {!connector && (
             <>
               <span aria-hidden>·</span>
               <ConnectionLine account={account} className="inline" />
             </>
           )}
         </p>
-        {account.provider === "ibkr" && <ConnectionLine account={account} />}
+        {connector && <ConnectionLine account={account} />}
       </div>
 
       <section className="flex flex-col gap-3">
