@@ -1,7 +1,7 @@
 // An account's connection state: the line under its balance (with Pull now
 // or Sync now) and the second line of its row in the list. Interactive
-// Brokers reads its connector's status, a bank account its Enable Banking
-// link's: access, last sync, last error, with Sync now and Renew.
+// Brokers and SnapTrade read their connector's status, a bank account its
+// Enable Banking link's: access, last sync, last error, with Sync now and Renew.
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { toast } from "sonner"
 import type { Account } from "@/shared/types"
@@ -20,6 +20,10 @@ import {
   usePullIbkr,
   useUntil,
 } from "@/components/connections/ibkr/use-ibkr"
+import {
+  useSnapTradeStatus,
+  useSyncSnapTrade,
+} from "@/components/connections/snaptrade/use-snaptrade"
 import { Alert, AlertAction, AlertDescription } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
@@ -112,6 +116,62 @@ function IbkrLine({ className }: { className?: string }) {
   )
 }
 
+/** "SnapTrade · synced 2 hr ago · Sync now", or the error and Open settings. */
+function SnapTradeLine({ className }: { className?: string }) {
+  const status = useSnapTradeStatus().data
+  const sync = useSyncSnapTrade()
+  const running = sync.isPending || status?.running
+  return (
+    <p
+      className={cn(
+        "flex flex-wrap items-center gap-x-1.5 text-sm text-muted-foreground",
+        className
+      )}
+    >
+      <span>SnapTrade</span>
+      {status?.lastSyncAt && !status.lastError && (
+        <>
+          <span aria-hidden>·</span>
+          <Relative iso={status.lastSyncAt} prefix="synced" />
+        </>
+      )}
+      {status?.lastError && (
+        <>
+          <span aria-hidden>·</span>
+          <span className="text-negative">
+            {status.lastError} ·{" "}
+            <a
+              href="/settings?section=connections#snaptrade"
+              className="font-medium underline underline-offset-4"
+            >
+              Open settings
+            </a>
+          </span>
+        </>
+      )}
+      {status?.configured && (
+        <>
+          <span aria-hidden>·</span>
+          {running ? (
+            <span className="flex items-center gap-1.5">
+              <Spinner className="size-3.5" />
+              Syncing
+            </span>
+          ) : (
+            <Button
+              variant="link"
+              className="h-auto p-0 text-sm text-foreground"
+              onClick={() => sync.mutate()}
+            >
+              Sync now
+            </Button>
+          )}
+        </>
+      )}
+    </p>
+  )
+}
+
 /** The line under an account's balance: "Manual account", or its connection. */
 export function ConnectionLine({
   account,
@@ -121,6 +181,8 @@ export function ConnectionLine({
   className?: string
 }) {
   if (account.provider === "ibkr") return <IbkrLine className={className} />
+  if (account.provider === "snaptrade")
+    return <SnapTradeLine className={className} />
   if (account.provider === "enablebanking")
     return <BankLine account={account} className={className} />
   return (
@@ -134,6 +196,7 @@ export function ConnectionLine({
 /** The list row's second line: "Manual", "Nordea · synced 2 hr ago", or what needs the person. */
 export function ConnectionState({ account }: { account: Account }) {
   if (account.provider === "ibkr") return <IbkrState />
+  if (account.provider === "snaptrade") return <SnapTradeState />
   if (account.provider === "enablebanking")
     return <BankState accountId={account.id} />
   return <>Manual</>
@@ -146,6 +209,15 @@ function IbkrState() {
   if (status?.lastPullAt)
     return <>Interactive Brokers · pulled {formatRelative(status.lastPullAt)}</>
   return <>Interactive Brokers</>
+}
+
+function SnapTradeState() {
+  const status = useSnapTradeStatus().data
+  if (status?.lastError)
+    return <span className="text-negative">SnapTrade sync failed</span>
+  if (status?.lastSyncAt)
+    return <>SnapTrade · synced {formatRelative(status.lastSyncAt)}</>
+  return <>SnapTrade</>
 }
 
 /** The Enable Banking link feeding this account, if any. */

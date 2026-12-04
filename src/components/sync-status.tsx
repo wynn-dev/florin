@@ -17,7 +17,7 @@ import {
 } from "@/components/ui/tooltip"
 
 // The parts of the connectors' status answers this reads
-// (src/shared/enablebanking.ts, src/shared/ibkr.ts).
+// (src/shared/enablebanking.ts, src/shared/ibkr.ts, src/shared/snaptrade.ts).
 type BankLink = {
   id: number
   bank: string
@@ -35,6 +35,13 @@ type IbkrStatus = {
   lastError: string | null
   running: boolean
   nextPullAllowedAt: string | null
+}
+type SnapTradeStatus = {
+  configured: boolean
+  account: { name: string } | null
+  lastSyncAt: string | null
+  lastError: string | null
+  running: boolean
 }
 
 /** A connector's status, or null when it isn't part of this florin (404). */
@@ -63,6 +70,7 @@ export type Connection = {
 
 const EB_KEY = ["enable-banking"]
 const IBKR_KEY = ["connections", "ibkr"]
+const SNAPTRADE_KEY = ["connections", "snaptrade"]
 
 /** Each connection florin has, from the connectors' status endpoints. */
 export function useConnections() {
@@ -75,6 +83,11 @@ export function useConnections() {
   const ibkr = useQuery({
     queryKey: IBKR_KEY,
     queryFn: () => optional<IbkrStatus>("/connections/ibkr"),
+    refetchInterval: (q) => (q.state.data?.running ? 2_000 : 60_000),
+  })
+  const snaptrade = useQuery({
+    queryKey: SNAPTRADE_KEY,
+    queryFn: () => optional<SnapTradeStatus>("/connections/snaptrade"),
     refetchInterval: (q) => (q.state.data?.running ? 2_000 : 60_000),
   })
   const returnTo = useRouterState({ select: (s) => s.location.href })
@@ -141,6 +154,21 @@ export function useConnections() {
           ? `Next at ${formatDateTime(next).split(", ").at(-1)}`
           : null,
       run: () => api("/connections/ibkr/pull", { method: "POST" }),
+    })
+  }
+  if (snaptrade.data?.configured) {
+    connections.push({
+      key: "snaptrade",
+      name: snaptrade.data.account?.name ?? "SnapTrade",
+      lastSyncAt: snaptrade.data.lastSyncAt,
+      syncing: snaptrade.data.running,
+      problem: snaptrade.data.lastError
+        ? `Sync failed: ${snaptrade.data.lastError}`
+        : null,
+      tone: snaptrade.data.lastError ? "negative" : "ok",
+      action: "sync",
+      wait: null,
+      run: () => api("/connections/snaptrade/sync", { method: "POST" }),
     })
   }
   return connections
@@ -210,6 +238,7 @@ function ConnectionRow({ connection: c }: { connection: Connection }) {
     onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: EB_KEY })
       void queryClient.invalidateQueries({ queryKey: IBKR_KEY })
+      void queryClient.invalidateQueries({ queryKey: SNAPTRADE_KEY })
     },
     onError: (error) =>
       toast.error(error.message, {

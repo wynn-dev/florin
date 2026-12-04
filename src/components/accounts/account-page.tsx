@@ -23,7 +23,10 @@ export function AccountPage({ id }: { id: number }) {
   const a = account.data
   const investment =
     a?.type === "investment" &&
-    (a.provider === "ibkr" || !!values.data?.length || !!holdings.data?.length)
+    (a.provider === "ibkr" ||
+      a.provider === "snaptrade" ||
+      !!values.data?.length ||
+      !!holdings.data?.length)
 
   return (
     <Page title={a?.name ?? ""} actions={a && <AccountMenu account={a} />}>

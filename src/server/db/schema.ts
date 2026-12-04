@@ -31,8 +31,8 @@ export const accounts = sqliteTable(
     /** On-budget accounts feed the envelope budget; only accounts in the budget's currency can be. */
     onBudget: integer("on_budget", { mode: "boolean" }).notNull(),
     closed: integer({ mode: "boolean" }).notNull().default(false),
-    /** Set when a connector owns the account: "enablebanking" or "ibkr". */
-    provider: text({ enum: ["enablebanking", "ibkr"] }),
+    /** Set when a connector owns the account: "enablebanking", "ibkr" or "snaptrade". */
+    provider: text({ enum: ["enablebanking", "ibkr", "snaptrade"] }),
     /** The provider's own id for the account. */
     externalId: text("external_id"),
     sortOrder: integer("sort_order").notNull().default(0),
