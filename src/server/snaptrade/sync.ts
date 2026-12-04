@@ -318,10 +318,10 @@ type Tx = Parameters<Parameters<ReturnType<typeof db>["transaction"]>[0]>[0]
  * Rows that came in from Schwab's files before the account was connected
  * take the id of SnapTrade's matching row, so importTransactions skips it
  * and the person's edits stay. A match has the same amount within a few
- * days; a row without money (a split, a journal of shares) the same shares
- * of the same symbol, as the two word its kind differently ("Stock Split"
- * in the file, "Split" from SnapTrade). Rows pair one to one: as many pairs
- * as can be made, then the same payee text, then the closest dates.
+ * days; a row without money (a split, a journal of shares) the same symbol,
+ * as the two word its kind differently ("Stock Split" in the file, "Split"
+ * from SnapTrade). Rows pair one to one: as many pairs as can be made, then
+ * the same payee text, then the same shares, then the closest dates.
  */
 function adoptFileRows(tx: Tx, accountId: number, rows: SnapTradeRow[]) {
   const files = tx
@@ -356,16 +356,23 @@ function adoptFileRows(tx: Tx, accountId: number, rows: SnapTradeRow[]) {
       .forEach((r) => known.add(r.id!))
   const fresh = rows.filter((r) => !known.has(r.importedId))
   const day = (d: string) => Date.parse(d) / 86_400_000
-  // Both sides note a row without money's shares first: "−20 AAPL · …".
+  // A row without money is named for its kind and then its symbol on both
+  // sides ("Stock Split ABCD" in the file, "Split ABCD" from SnapTrade),
+  // and the person can't edit that name; its notes begin with the shares
+  // ("30 ABCD · …"), but those they can.
+  const symbol = (payee: string | null | undefined) =>
+    (payee ?? "").trim().split(/\s+/).pop() ?? ""
   const shares = (notes: string | null | undefined) =>
     (notes ?? "").split(" · ")[0]
   const pairs = pairOneToOne(fresh, files, (row, f) => {
+    if (f.amount !== row.amount) return null
     const days = Math.abs(day(f.date) - day(row.date))
-    if (f.amount !== row.amount || days > MAX_DAYS) return null
+    if (days > MAX_DAYS) return null
     const samePayee = f.payee === row.payee
-    if (row.amount === 0 && !samePayee && shares(f.notes) !== shares(row.notes))
+    if (row.amount === 0 && !samePayee && symbol(f.payee) !== symbol(row.payee))
       return null
-    return [samePayee ? 0 : 1, days]
+    const sameShares = row.amount !== 0 || shares(f.notes) === shares(row.notes)
+    return [samePayee ? 0 : 1, sameShares ? 0 : 1, days]
   })
   for (const [r, f] of pairs)
     tx.update(transactions)

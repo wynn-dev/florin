@@ -567,4 +567,44 @@ describe("the SnapTrade connector", () => {
     await syncSnapTradeNow()
     expect(rows(id)).toEqual(fromFile)
   })
+  test("a split from Schwab's file whose memo the person edited shows once after SnapTrade", async () => {
+    const id = data.createAccount("person", {
+      name: "Schwab One",
+      type: "investment",
+      currency: "USD",
+      onBudget: false,
+    }).id
+    importSchwabFiles("person", id, {
+      transactions: [
+        `"Transactions  for account Individual ...999 as of 11/30/2026 09:41 PM ET"`,
+        `"Date","Action","Symbol","Description","Quantity","Price","Fees & Comm","Amount"`,
+        `"11/12/2026","Stock Split","ABCD","ABCD CORP","30","","",""`,
+        `Transactions Total,"","","","","","",""`,
+      ].join("\n"),
+    })
+    const split = data.listTransactions({ accountId: id, limit: 10 }).items[0]
+    data.updateTransaction("person", split.id, { notes: "2-for-1 split" })
+    const fromFile = rows(id)
+    fake.activities = [
+      {
+        transaction_id: "t-split",
+        type: "SPLIT",
+        date: "2026-11-13T00:00:00Z",
+        description: "Made-up shares",
+        instrument: { kind: "stock", symbol: "ABCD" },
+        priced_in: { kind: "cash", code: "USD" },
+        amount: "0",
+        price: null,
+        units: "30",
+        fee: "0",
+      },
+    ]
+    const status = await connectSnapTrade("person", {
+      ...keys,
+      snaptradeAccountId: FAKE_ACCOUNT,
+      accountId: id,
+    })
+    expect(status.lastError).toBeNull()
+    expect(rows(id)).toEqual(fromFile)
+  })
 })
