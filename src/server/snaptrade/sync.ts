@@ -317,8 +317,7 @@ type Tx = Parameters<Parameters<ReturnType<typeof db>["transaction"]>[0]>[0]
  * Rows that came in from Schwab's files before the account was connected
  * take the id of SnapTrade's matching row, so importTransactions skips it
  * and the person's edits stay. A match has the same amount (and for rows
- * without money, the same payee text) within a few days; the same payee
- * text first, then the nearest date.
+ * without money, the same payee text) within a few days.
  */
 function adoptFileRows(tx: Tx, accountId: number, rows: SnapTradeRow[]) {
   const files = tx
@@ -350,26 +349,24 @@ function adoptFileRows(tx: Tx, accountId: number, rows: SnapTradeRow[]) {
       )
       .all()
       .forEach((r) => known.add(r.id!))
+  // Oldest first on both sides (rows come sorted), each row takes the oldest free file row of
+  // its amount within the window: pairs one to one even when SnapTrade dates
+  // rows a few days off Schwab's file.
+  const day = (d: string) => Date.parse(d) / 86_400_000
+  files.sort((a, b) => a.date.localeCompare(b.date))
   const taken = new Set<number>()
-  const days = (a: string, b: string) =>
-    Math.abs(Date.parse(a) - Date.parse(b)) / 86_400_000
   for (const row of rows) {
     if (known.has(row.importedId)) continue
-    const match = files
-      .filter(
-        (f) =>
-          !taken.has(f.id) &&
-          f.amount === row.amount &&
-          (row.amount !== 0 || f.payee === row.payee) &&
-          days(f.date, row.date) <= MAX_DAYS
-      )
-      .sort(
-        (a, b) =>
-          Number(b.payee === row.payee) - Number(a.payee === row.payee) ||
-          days(a.date, row.date) - days(b.date, row.date)
-      )[0]
+    const match = files.find(
+      (f) =>
+        !taken.has(f.id) &&
+        f.amount === row.amount &&
+        (row.amount !== 0 || f.payee === row.payee) &&
+        Math.abs(day(f.date) - day(row.date)) <= MAX_DAYS
+    )
     if (!match) continue
     taken.add(match.id)
+    known.add(row.importedId)
     tx.update(transactions)
       .set({ importedId: row.importedId })
       .where(eq(transactions.id, match.id))

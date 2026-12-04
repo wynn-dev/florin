@@ -337,4 +337,46 @@ describe("the SnapTrade connector", () => {
     await syncSnapTradeNow()
     expect(rows(schwab)).toHaveLength(after.length)
   })
+
+  test("equal deposits from Schwab's file and SnapTrade pair one to one, days apart", async () => {
+    const id = data.createAccount("person", {
+      name: "Schwab One",
+      type: "investment",
+      currency: "USD",
+      onBudget: false,
+    }).id
+    importSchwabFiles("person", id, {
+      transactions: [
+        `"Transactions  for account Individual ...999 as of 11/30/2026 09:41 PM ET"`,
+        `"Date","Action","Symbol","Description","Quantity","Price","Fees & Comm","Amount"`,
+        `"11/04/2026","MoneyLink Transfer","","Tfr EXAMPLE BANK, A HOLDER","","","","$100.00"`,
+        `"11/01/2026","MoneyLink Transfer","","Tfr EXAMPLE BANK, A HOLDER","","","","$100.00"`,
+        `Transactions Total,"","","","","","","$200.00"`,
+      ].join("\n"),
+    })
+    const deposit = (transaction_id: string, date: string) => ({
+      transaction_id,
+      type: "CONTRIBUTION",
+      date,
+      description: "Tfr EXAMPLE BANK, A HOLDER",
+      instrument: null,
+      priced_in: { kind: "cash", code: "USD" },
+      amount: "100",
+      price: null,
+      units: "0",
+      fee: "0",
+    })
+    // SnapTrade dates each two days after the file.
+    fake.activities = [
+      deposit("t-dep-1", "2026-11-03T00:00:00Z"),
+      deposit("t-dep-2", "2026-11-06T00:00:00Z"),
+    ]
+    const status = await connectSnapTrade("person", {
+      ...keys,
+      snaptradeAccountId: FAKE_ACCOUNT,
+      accountId: id,
+    })
+    expect(status.lastError).toBeNull()
+    expect(rows(id).map((r) => r.amount)).toEqual([10000, 10000])
+  })
 })
