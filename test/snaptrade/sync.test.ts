@@ -444,4 +444,127 @@ describe("the SnapTrade connector", () => {
       ["2026-11-06", 10_000],
     ])
   })
+  test("SnapTrade's deposits take over a euro bank's transfer legs one to one, amounts close", async () => {
+    const schwab = data.createAccount("person", {
+      name: "Schwab One",
+      type: "investment",
+      currency: "USD",
+      onBudget: false,
+    }).id
+    const bank = data.createAccount("person", {
+      name: "Euro current",
+      type: "checking",
+      currency: "EUR",
+    }).id
+    data.linkAccount("person", bank, {
+      provider: "enablebanking",
+      externalId: "eur",
+    })
+    data.saveFxRates("person", [
+      { date: "2026-10-30", currency: "USD", rate: 1 },
+    ])
+    data.saveRules("person", [
+      { pattern: "to schwab one", transferAccountId: schwab },
+    ])
+    // €1000 and €1060 a day apart: the rule makes legs of $1000 and $1060
+    // at the day's rate.
+    data.importTransactions("bank-sync:Test Bank", bank, [
+      {
+        importedId: "b1",
+        date: "2026-11-01",
+        amount: -100_000,
+        payee: "Transfer to Schwab One",
+      },
+      {
+        importedId: "b2",
+        date: "2026-11-02",
+        amount: -106_000,
+        payee: "Transfer to Schwab One",
+      },
+    ])
+    expect(rows(schwab).map((r) => r.amount)).toEqual([100_000, 106_000])
+    const deposit = (transaction_id: string, date: string, amount: string) => ({
+      transaction_id,
+      type: "CONTRIBUTION",
+      date,
+      description: "Tfr EXAMPLE BANK, A HOLDER",
+      instrument: null,
+      priced_in: { kind: "cash", code: "USD" },
+      amount,
+      price: null,
+      units: "0",
+      fee: "0",
+    })
+    // The bank's rate made $1030 of the €1060 and $1000 of the €1000; the
+    // $1030 is within 3% of both legs, the $1000 only of the first.
+    fake.activities = [
+      deposit("t-dep-2", "2026-11-03T00:00:00Z", "1030"),
+      deposit("t-dep-1", "2026-11-04T00:00:00Z", "1000"),
+    ]
+    const status = await connectSnapTrade("person", {
+      ...keys,
+      snaptradeAccountId: FAKE_ACCOUNT,
+      accountId: schwab,
+    })
+    expect(status.lastError).toBeNull()
+    expect(rows(schwab).map((r) => [r.date, r.amount])).toEqual([
+      ["2026-11-03", 103_000],
+      ["2026-11-04", 100_000],
+    ])
+  })
+
+  test("a split and a journal of shares from Schwab's file and SnapTrade show once", async () => {
+    const id = data.createAccount("person", {
+      name: "Schwab One",
+      type: "investment",
+      currency: "USD",
+      onBudget: false,
+    }).id
+    importSchwabFiles("person", id, {
+      transactions: [
+        `"Transactions  for account Individual ...999 as of 11/30/2026 09:41 PM ET"`,
+        `"Date","Action","Symbol","Description","Quantity","Price","Fees & Comm","Amount"`,
+        `"11/12/2026","Stock Split","ABCD","ABCD CORP","30","","",""`,
+        `"11/02/2026","Journaled Shares","WXYZ","WXYZ INC","12","","",""`,
+        `Transactions Total,"","","","","","",""`,
+      ].join("\n"),
+    })
+    const fromFile = rows(id)
+    expect(fromFile.map((r) => r.payee)).toEqual([
+      "Journaled Shares WXYZ",
+      "Stock Split ABCD",
+    ])
+    const shares = (
+      transaction_id: string,
+      type: string,
+      date: string,
+      symbol: string,
+      units: string
+    ) => ({
+      transaction_id,
+      type,
+      date,
+      description: "Made-up shares",
+      instrument: { kind: "stock", symbol },
+      priced_in: { kind: "cash", code: "USD" },
+      amount: "0",
+      price: null,
+      units,
+      fee: "0",
+    })
+    // SnapTrade words them "Split" and "Transfer", a day after the file.
+    fake.activities = [
+      shares("t-journal", "TRANSFER", "2026-11-03T00:00:00Z", "WXYZ", "12"),
+      shares("t-split", "SPLIT", "2026-11-13T00:00:00Z", "ABCD", "30"),
+    ]
+    const status = await connectSnapTrade("person", {
+      ...keys,
+      snaptradeAccountId: FAKE_ACCOUNT,
+      accountId: id,
+    })
+    expect(status.lastError).toBeNull()
+    expect(rows(id)).toEqual(fromFile)
+    await syncSnapTradeNow()
+    expect(rows(id)).toEqual(fromFile)
+  })
 })

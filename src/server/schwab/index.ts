@@ -16,6 +16,7 @@ import {
   inBatch,
   logChange,
   money,
+  pairOneToOne,
   replaceHoldings,
   setAccountValue,
 } from "../data"
@@ -107,13 +108,15 @@ export function importSchwabFiles(
  * account as a leg it made (before the account had any of Schwab's rows, so
  * it was still kept by hand), take that leg over: it gets the row's
  * importedId, date and notes, so importTransactions skips the row and the
- * money is in the account once, linked to the other side. Oldest first on
- * both sides, a row takes the oldest free leg within the transfer window
- * with the same amount (so a few days' delay pairs one to one), or, when
- * the other side is in another currency (made at the day's rate, while the
- * money arrived at the bank's), within 3% of it, and then takes Schwab's
- * amount. Answers how many were taken over. The SnapTrade connector uses
- * it too, naming its brokerage as the `source`.
+ * money is in the account once, linked to the other side. A row can take a
+ * leg within the transfer window with the same amount, or, when the other
+ * side is in another currency (made at the day's rate, while the money
+ * arrived at the bank's), within 3% of it, and then takes Schwab's amount.
+ * Rows and legs pair one to one: as many pairs as can be made, then the
+ * closest amounts, then the closest dates (so a few days' delay, or two
+ * euro transfers close in amount, never leave a leg for a row that came in
+ * a second time). Answers how many were taken over. The SnapTrade connector
+ * uses it too, naming its brokerage as the `source`.
  */
 export function adoptLegs(
   tx: Tx,
@@ -124,56 +127,54 @@ export function adoptLegs(
 ): number {
   const moves = rows
     .filter((r) => r.payee === CASH_MOVES.in || r.payee === CASH_MOVES.out)
+    .filter(
+      (r) =>
+        !tx
+          .select({ id: schema.transactions.id })
+          .from(schema.transactions)
+          .where(
+            and(
+              eq(schema.transactions.accountId, account.id),
+              eq(schema.transactions.importedId, r.importedId)
+            )
+          )
+          .get()
+    )
     .sort((x, y) => x.date.localeCompare(y.date))
   if (!moves.length) return 0
-  const taken = new Set<number>()
-  for (const row of moves) {
-    const there = tx
-      .select({ id: schema.transactions.id })
-      .from(schema.transactions)
-      .where(
-        and(
-          eq(schema.transactions.accountId, account.id),
-          eq(schema.transactions.importedId, row.importedId)
-        )
+  const legs = tx
+    .select({
+      id: schema.transactions.id,
+      date: schema.transactions.date,
+      amount: schema.transactions.amount,
+      currency: otherAccount.currency,
+    })
+    .from(schema.transactions)
+    .innerJoin(other, eq(other.id, schema.transactions.transferId))
+    .innerJoin(otherAccount, eq(otherAccount.id, other.accountId))
+    .where(
+      and(
+        eq(schema.transactions.accountId, account.id),
+        isNull(schema.transactions.importedId),
+        sql`${schema.transactions.date} between ${addDays(moves[0].date, -MAX_DAYS)} and ${addDays(moves[moves.length - 1].date, MAX_DAYS)}`
       )
-      .get()
-    if (there) continue
-    const leg = tx
-      .select({
-        id: schema.transactions.id,
-        amount: schema.transactions.amount,
-        currency: otherAccount.currency,
-      })
-      .from(schema.transactions)
-      .innerJoin(other, eq(other.id, schema.transactions.transferId))
-      .innerJoin(otherAccount, eq(otherAccount.id, other.accountId))
-      .where(
-        and(
-          eq(schema.transactions.accountId, account.id),
-          isNull(schema.transactions.importedId),
-          row.amount > 0
-            ? sql`${schema.transactions.amount} > 0`
-            : sql`${schema.transactions.amount} < 0`,
-          sql`${schema.transactions.date} between ${addDays(row.date, -MAX_DAYS)} and ${addDays(row.date, MAX_DAYS)}`
-        )
-      )
-      .orderBy(
-        asc(schema.transactions.date),
-        sql`abs(${schema.transactions.amount} - ${row.amount})`,
-        asc(schema.transactions.id)
-      )
-      .all()
-      .find(
-        (t) =>
-          !taken.has(t.id) &&
-          (t.currency === account.currency
-            ? t.amount === row.amount
-            : Math.abs(t.amount - row.amount) <=
-              RATE_SLACK * Math.abs(row.amount))
-      )
-    if (!leg) continue
-    taken.add(leg.id)
+    )
+    .orderBy(asc(schema.transactions.date), asc(schema.transactions.id))
+    .all()
+  const day = (d: string) => Date.parse(d) / 86_400_000
+  const pairs = pairOneToOne(moves, legs, (row, leg) => {
+    const days = Math.abs(day(leg.date) - day(row.date))
+    const off = Math.abs(leg.amount - row.amount)
+    const fits =
+      Math.sign(leg.amount) === Math.sign(row.amount) &&
+      (leg.currency === account.currency
+        ? off === 0
+        : off <= RATE_SLACK * Math.abs(row.amount))
+    return fits && days <= MAX_DAYS ? [off, days] : null
+  })
+  for (const [r, l] of pairs) {
+    const row = moves[r]
+    const leg = legs[l]
     tx.update(schema.transactions)
       .set({
         importedId: row.importedId,
@@ -193,5 +194,5 @@ export function adoptLegs(
       detail: `Matched to ${source}'s ${row.payee.toLowerCase()} on ${row.date}`,
     })
   }
-  return taken.size
+  return pairs.length
 }
