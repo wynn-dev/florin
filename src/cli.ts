@@ -12,9 +12,9 @@ import {
 import { setPassword } from "./server/auth"
 import { closeDatabase, db } from "./server/db"
 import { seedDemo } from "./server/seed"
-import pkg from "../package.json"
+import { florinVersion } from "./server/version"
 
-const HELP = `florin ${pkg.version}: a budget dashboard and MCP server on one port
+const HELP = `florin ${florinVersion()}: a budget dashboard and MCP server on one port
 
 Usage: florin <command>
 
@@ -26,18 +26,20 @@ Usage: florin <command>
   setup-code            Print the code the first-run page asks for
   token <name>          Create an MCP access token; prints only the token
   service <action>      Manage the background service: install, uninstall, start, stop, status
+  update                Install the newest release now (florin also does this daily)
 
 Data lives in ${homeDir()} (set FLORIN_HOME to move it). FLORIN_PORT overrides the port.`
 
 const commands: Record<string, (args: string[]) => Promise<void> | void> = {
   start,
   status,
-  version: () => console.log(pkg.version),
+  version: () => console.log(florinVersion()),
   "seed-demo": seed,
   password,
   "setup-code": setupCode,
   token: async (args) => (await import("./cli/token")).token(args),
   service: async (args) => (await import("./cli/service")).service(args),
+  update: async (args) => (await import("./cli/update")).update(args),
   help: () => console.log(HELP),
 }
 
@@ -52,7 +54,7 @@ async function start() {
   process.env.NITRO_HOST = config.host
   process.env.NITRO_PORT = String(port)
   console.log(
-    `florin ${pkg.version} on http://${config.host}:${port} (data in ${homeDir()})`
+    `florin ${florinVersion()} on http://${config.host}:${port} (data in ${homeDir()})`
   )
   if (config.setupCode) {
     console.log(
@@ -73,7 +75,7 @@ async function status() {
   } catch {
     // not listening
   }
-  console.log(`florin ${pkg.version}`)
+  console.log(`florin ${florinVersion()}`)
   console.log(
     `  ${running ? "running at" : "not running; would listen on"} ${url}`
   )

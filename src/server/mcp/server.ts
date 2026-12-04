@@ -4,7 +4,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { annotations, callTool } from "./tool"
 import { tools } from "./tools"
 import type { ToolContext } from "./tool"
-import pkg from "../../../package.json"
+import { florinVersion } from "../version"
 
 export const INSTRUCTIONS = `florin is an envelope budget. Start with the overview tool.
 - Money is integer minor units (cents) in the currency named beside it; negative = money out, positive = money in.
@@ -20,7 +20,7 @@ export const INSTRUCTIONS = `florin is an envelope budget. Start with the overvi
 /** A server with every tool; `actor` names whoever is calling, for the change log. */
 export function createMcpServer(actor: ToolContext["actor"]): McpServer {
   const server = new McpServer(
-    { name: "florin", version: pkg.version },
+    { name: "florin", version: florinVersion() },
     { instructions: INSTRUCTIONS }
   )
   for (const tool of tools) {

@@ -18,9 +18,11 @@ import { Route as AppActivityRouteImport } from './routes/_app/activity'
 import { Route as AppSettingsRouteImport } from './routes/_app/settings'
 import { Route as AppTransactionsRouteImport } from './routes/_app/transactions'
 import { Route as ApiAttentionRouteImport } from './routes/api/attention'
+import { Route as ApiHealthRouteImport } from './routes/api/health'
 import { Route as ApiPasswordRouteImport } from './routes/api/password'
 import { Route as ApiSessionRouteImport } from './routes/api/session'
 import { Route as ApiSettingsRouteImport } from './routes/api/settings'
+import { Route as ApiUpdateRouteImport } from './routes/api/update'
 import { Route as AppAccountsIndexRouteImport } from './routes/_app/accounts/index'
 import { Route as AppAccountsIdRouteImport } from './routes/_app/accounts/$id'
 import { Route as AppBudgetIndexRouteImport } from './routes/_app/budget/index'
@@ -132,6 +134,11 @@ const ApiAttentionRoute = ApiAttentionRouteImport.update({
   path: '/api/attention',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiHealthRoute = ApiHealthRouteImport.update({
+  id: '/api/health',
+  path: '/api/health',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiPasswordRoute = ApiPasswordRouteImport.update({
   id: '/api/password',
   path: '/api/password',
@@ -145,6 +152,11 @@ const ApiSessionRoute = ApiSessionRouteImport.update({
 const ApiSettingsRoute = ApiSettingsRouteImport.update({
   id: '/api/settings',
   path: '/api/settings',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiUpdateRoute = ApiUpdateRouteImport.update({
+  id: '/api/update',
+  path: '/api/update',
   getParentRoute: () => rootRouteImport,
 } as any)
 const AppAccountsIndexRoute = AppAccountsIndexRouteImport.update({
@@ -502,9 +514,11 @@ export interface FileRoutesByFullPath {
   '/settings': typeof AppSettingsRoute
   '/transactions': typeof AppTransactionsRoute
   '/api/attention': typeof ApiAttentionRoute
+  '/api/health': typeof ApiHealthRoute
   '/api/password': typeof ApiPasswordRoute
   '/api/session': typeof ApiSessionRoute
   '/api/settings': typeof ApiSettingsRoute
+  '/api/update': typeof ApiUpdateRoute
   '/accounts/$id': typeof AppAccountsIdRoute
   '/budget/$month': typeof AppBudgetMonthRoute
   '/reports/$report': typeof AppReportsReportRoute
@@ -580,9 +594,11 @@ export interface FileRoutesByTo {
   '/settings': typeof AppSettingsRoute
   '/transactions': typeof AppTransactionsRoute
   '/api/attention': typeof ApiAttentionRoute
+  '/api/health': typeof ApiHealthRoute
   '/api/password': typeof ApiPasswordRoute
   '/api/session': typeof ApiSessionRoute
   '/api/settings': typeof ApiSettingsRoute
+  '/api/update': typeof ApiUpdateRoute
   '/': typeof AppIndexRoute
   '/accounts/$id': typeof AppAccountsIdRoute
   '/budget/$month': typeof AppBudgetMonthRoute
@@ -661,9 +677,11 @@ export interface FileRoutesById {
   '/_app/settings': typeof AppSettingsRoute
   '/_app/transactions': typeof AppTransactionsRoute
   '/api/attention': typeof ApiAttentionRoute
+  '/api/health': typeof ApiHealthRoute
   '/api/password': typeof ApiPasswordRoute
   '/api/session': typeof ApiSessionRoute
   '/api/settings': typeof ApiSettingsRoute
+  '/api/update': typeof ApiUpdateRoute
   '/_app/': typeof AppIndexRoute
   '/_app/accounts/$id': typeof AppAccountsIdRoute
   '/_app/budget/$month': typeof AppBudgetMonthRoute
@@ -743,9 +761,11 @@ export interface FileRouteTypes {
     | '/settings'
     | '/transactions'
     | '/api/attention'
+    | '/api/health'
     | '/api/password'
     | '/api/session'
     | '/api/settings'
+    | '/api/update'
     | '/accounts/$id'
     | '/budget/$month'
     | '/reports/$report'
@@ -821,9 +841,11 @@ export interface FileRouteTypes {
     | '/settings'
     | '/transactions'
     | '/api/attention'
+    | '/api/health'
     | '/api/password'
     | '/api/session'
     | '/api/settings'
+    | '/api/update'
     | '/'
     | '/accounts/$id'
     | '/budget/$month'
@@ -901,9 +923,11 @@ export interface FileRouteTypes {
     | '/_app/settings'
     | '/_app/transactions'
     | '/api/attention'
+    | '/api/health'
     | '/api/password'
     | '/api/session'
     | '/api/settings'
+    | '/api/update'
     | '/_app/'
     | '/_app/accounts/$id'
     | '/_app/budget/$month'
@@ -979,9 +1003,11 @@ export interface RootRouteChildren {
   McpRoute: typeof McpRoute
   SetupRoute: typeof SetupRoute
   ApiAttentionRoute: typeof ApiAttentionRoute
+  ApiHealthRoute: typeof ApiHealthRoute
   ApiPasswordRoute: typeof ApiPasswordRoute
   ApiSessionRoute: typeof ApiSessionRoute
   ApiSettingsRoute: typeof ApiSettingsRoute
+  ApiUpdateRoute: typeof ApiUpdateRoute
   ApiActivityIdRoute: typeof ApiActivityIdRoute
   ApiActivitySourcesRoute: typeof ApiActivitySourcesRoute
   ApiBudgetGoalRoute: typeof ApiBudgetGoalRoute
@@ -1109,6 +1135,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiAttentionRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/health': {
+      id: '/api/health'
+      path: '/api/health'
+      fullPath: '/api/health'
+      preLoaderRoute: typeof ApiHealthRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/password': {
       id: '/api/password'
       path: '/api/password'
@@ -1128,6 +1161,13 @@ declare module '@tanstack/react-router' {
       path: '/api/settings'
       fullPath: '/api/settings'
       preLoaderRoute: typeof ApiSettingsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/update': {
+      id: '/api/update'
+      path: '/api/update'
+      fullPath: '/api/update'
+      preLoaderRoute: typeof ApiUpdateRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/_app/accounts/': {
@@ -1629,9 +1669,11 @@ const rootRouteChildren: RootRouteChildren = {
   McpRoute: McpRoute,
   SetupRoute: SetupRoute,
   ApiAttentionRoute: ApiAttentionRoute,
+  ApiHealthRoute: ApiHealthRoute,
   ApiPasswordRoute: ApiPasswordRoute,
   ApiSessionRoute: ApiSessionRoute,
   ApiSettingsRoute: ApiSettingsRoute,
+  ApiUpdateRoute: ApiUpdateRoute,
   ApiActivityIdRoute: ApiActivityIdRoute,
   ApiActivitySourcesRoute: ApiActivitySourcesRoute,
   ApiBudgetGoalRoute: ApiBudgetGoalRoute,
