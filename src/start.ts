@@ -5,7 +5,13 @@ import { isSignedIn, needsSetup } from "./server/auth"
 // session. Until a password exists every page leads to /setup; once it
 // exists, /setup's later steps run on the session its first step created.
 // /mcp checks its own access token instead (src/server/mcp/http.ts).
-const PUBLIC = new Set(["/login", "/api/session", "/api/setup", "/mcp"])
+const PUBLIC = new Set([
+  "/login",
+  "/api/session",
+  "/api/setup",
+  "/api/health",
+  "/mcp",
+])
 
 function redirect(location: string) {
   return new Response(null, { status: 302, headers: { location } })

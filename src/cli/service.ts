@@ -1,8 +1,9 @@
 // `florin service install|uninstall|start|stop|status`: runs florin in the
 // background as a systemd user unit on Linux or a launchd agent on macOS.
 // The unit runs the installed launcher (~/.local/share/florin/current/bin/florin)
-// with `start`, so an update by install.sh only needs a restart. FLORIN_HOME
-// and FLORIN_PORT, when set at install, are written into the unit.
+// with `start`, so an update (install.sh or florin update) only needs a
+// restart. FLORIN_HOME, FLORIN_PORT and FLORIN_UPDATE_URL, when set at
+// install, are written into the unit.
 import { spawnSync } from "node:child_process"
 import {
   existsSync,
@@ -19,7 +20,7 @@ import { basename, dirname, join, resolve } from "node:path"
 import { homeDir, listenPort, loadConfig } from "../server/config"
 
 /** The environment variables a unit carries over from `service install`. */
-const CARRIED_ENV = ["FLORIN_HOME", "FLORIN_PORT"] as const
+const CARRIED_ENV = ["FLORIN_HOME", "FLORIN_PORT", "FLORIN_UPDATE_URL"] as const
 
 export type UnitSpec = {
   /** The command and its arguments, `start` included. */
@@ -28,7 +29,7 @@ export type UnitSpec = {
 }
 
 /** The unit's name: florin, or FLORIN_SERVICE_NAME (meant for tests only). */
-function serviceName(): string {
+export function serviceName(): string {
   return process.env.FLORIN_SERVICE_NAME || "florin"
 }
 
@@ -189,12 +190,12 @@ function tilde(path: string): string {
 }
 
 /** Uses the FLORIN_* variables the installed unit carries, so this command sees what the service sees. */
-function adoptUnitEnv(path: string) {
+export function adoptUnitEnv(path: string) {
   if (!existsSync(path)) return
   Object.assign(process.env, unitEnv(readFileSync(path, "utf8")))
 }
 
-function address(): string {
+export function address(): string {
   const config = loadConfig()
   const host = config.host === "0.0.0.0" ? "127.0.0.1" : config.host
   return `http://${host}:${listenPort(config)}`
@@ -221,12 +222,12 @@ async function waitUntilAnswering(url: string, seconds = 20): Promise<boolean> {
 const FOREGROUND =
   "florin start still runs florin in the foreground, under any process supervisor you like."
 
-class Unavailable extends Error {}
+export class Unavailable extends Error {}
 
 // ---------------------------------------------------------------------------
 // Platforms
 
-type Status = {
+export type Status = {
   installed: boolean
   running: boolean
   /** A line about a stopped service: failed, restarting, or plainly stopped. */
@@ -235,7 +236,7 @@ type Status = {
   pid?: string
 }
 
-type Platform = {
+export type Platform = {
   kind: string
   unitPath: string
   logs: string
@@ -244,7 +245,13 @@ type Platform = {
   uninstall: () => void
   start: () => void
   stop: () => void
+  /** Stops and starts the running service, so it runs what `current` links to now. */
+  restart: () => void
   status: () => Status
+  /** Marks where the service's log is now, for logSince. */
+  logMark: () => string
+  /** What the service logged since a mark, best effort, for saying why it stopped. */
+  logSince: (mark: string) => string
   /** What install says about when the service starts. */
   startsWhen: () => string
 }
@@ -294,6 +301,30 @@ function systemd(): Platform {
     },
     start: () => systemctl("start", unit),
     stop: () => systemctl("stop", unit),
+    restart() {
+      run("systemctl", ["--user", "reset-failed", unit])
+      systemctl("restart", unit)
+    },
+    logMark: () => `@${(Date.now() / 1000).toFixed(3)}`,
+    logSince: (mark) =>
+      run("journalctl", [
+        "--user",
+        "-u",
+        serviceName(),
+        "--since",
+        mark,
+        "-o",
+        "cat",
+        "--no-pager",
+      ])
+        .stdout.split("\n")
+        // florin's own lines, not systemd's about it
+        .filter(
+          (line) =>
+            !line.startsWith(`${unit}:`) &&
+            !/^(Started|Starting|Stopped|Stopping) /.test(line)
+        )
+        .join("\n"),
     status() {
       const props = Object.fromEntries(
         systemctl(
@@ -434,6 +465,24 @@ function launchd(): Platform {
     stop() {
       if (loaded()) bootout()
     },
+    restart() {
+      if (loaded()) must("launchctl", ["kickstart", "-k", target])
+      else bootstrap()
+    },
+    logMark() {
+      try {
+        return String(statSync(logFile()).size)
+      } catch {
+        return "0"
+      }
+    },
+    logSince(mark) {
+      try {
+        return readFileSync(logFile()).subarray(Number(mark)).toString("utf8")
+      } catch {
+        return ""
+      }
+    },
     status() {
       const printed = run("launchctl", ["print", target])
       const pid = /^\s*pid = (\d+)$/m.exec(printed.stdout)?.[1]
@@ -457,7 +506,7 @@ function launchd(): Platform {
   }
 }
 
-function platform(): Platform {
+export function platform(): Platform {
   if (process.platform === "linux") return systemd()
   if (process.platform === "darwin") return launchd()
   throw new Unavailable(

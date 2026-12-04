@@ -117,9 +117,26 @@ are written into the service.
 
 ## Updating
 
-Run the install line again. It installs the newest release next to the old
-one, switches `~/.local/share/florin/current` to it, restarts the service if
-it is running, and then removes the old version. Your data is not touched.
+florin updates itself. Once a day it asks GitHub for the newest release, and
+when there is a newer one it downloads it, checks it against the release's
+`checksums.txt`, puts it next to the version you run, switches
+`~/.local/share/florin/current` to it and restarts the service. If the new
+version doesn't start within a minute, florin switches back to the version
+before, restarts that, and says why in Settings; it doesn't try that version
+again on its own. The version before is removed only once the new one runs.
+Your data in `~/.florin` is never touched.
+
+Settings › General shows the version you run, when florin last checked, how
+the last update went, an **Update now** button, and **Automatic updates**, a
+switch to turn the daily update off (it is on unless you turn it off).
+`florin update` does the same as Update now from a terminal, and
+`florin update --check` only says whether there is a newer release.
+
+This needs florin to run as its service (`florin service install`), so it can
+restart itself; a florin started with `florin start` tells you to update it by
+hand. Running the install line again also updates florin, as it always has.
+florin 0.4.1 and older can't update themselves: run the install line once to
+get a version that can.
 
 ## Your data and backups
 
@@ -399,6 +416,9 @@ Flex service, so CI needs no keys.
   from: `Money`, `AmountInput`, the category and payee pickers, `SourceLabel`,
   the empty/error/skeleton states and `charts/` (`AreaTrend`, `Bars`,
   `SegmentedBar`, `Sparkline`).
+- `src/server/update.ts` – florin updating itself: the daily `update` job, the
+  install beside the running version, the restart and the way back; its state
+  is `~/.local/share/florin/update.json`. `src/cli/update.ts` is `florin update`.
 - `src/cli.ts` – the `florin` command.
 - `test/` – tests (Vitest).
 
@@ -428,10 +448,21 @@ against nodejs.org's SHASUMS256) and the `bin/florin` launcher, plus
 tarball with `install.sh` in a clean Debian container with no Node; CI runs it
 on every pull request.
 
-To release, set `version` in `package.json`, merge, then push a matching tag:
-`git tag v0.4.0 && git push origin v0.4.0`. The release workflow checks, builds,
-packages, tests the installer and publishes the GitHub Release that
-`install.sh` downloads from.
+Every merge to main is released (`.github/workflows/release.yml`), except a
+merge that changes only docs. Versions are 0.MINOR.PATCH: set MINOR by hand in
+`package.json` (to `0.6.0`, say) for a release worth a new number; PATCH goes up
+by one with every release on its own (`scripts/release-version.sh` counts the
+tags), and nobody pushes tags. The workflow checks, builds and packages that
+version, runs `scripts/test-install.sh`, then tags the commit and publishes the
+GitHub Release that `install.sh` and florin's own updates download from.
+
+`scripts/test-install.sh` also tests updating, in a Debian container running
+systemd: it installs the release as a service next to a fake release feed
+holding the same build as the next version, sees florin update itself and
+restart on it, then offers a release that can't start and sees `florin update`
+go back. `FLORIN_UPDATE_URL` points florin at such a feed (a folder of
+tarballs and `checksums.txt`, over http(s) or `file:`); `florin service
+install` writes it into the service, like `FLORIN_HOME` and `FLORIN_PORT`.
 
 ## License
 

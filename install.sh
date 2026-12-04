@@ -7,7 +7,8 @@
 # Node. florin goes to ~/.local/share/florin/<version>, with
 # ~/.local/share/florin/current pointing at it and ~/.local/bin/florin
 # linking to its launcher. Running it again updates florin in place and
-# restarts its service if that is running.
+# restarts its service if that is running. Once installed, florin updates
+# itself the same way every day (florin update; see src/server/update.ts).
 #
 #   FLORIN_VERSION=0.2.0       install this version instead of the newest
 #   FLORIN_DOWNLOAD_URL=...    fetch checksums.txt and the tarball from here
@@ -73,12 +74,13 @@ main() {
   ln -sfn "$share/current/bin/florin" "$bindir/florin"
 
   restarted=$(restart_service)
-  # Earlier versions go once the service runs the new one.
+  # Earlier versions go once the service runs the new one; florin's own
+  # update state (update.json) stays.
   for old in "$share"/* "$share"/.old-*; do
     [ -e "$old" ] || continue
     case ${old##*/} in
       current | "$version") ;;
-      *) rm -rf "$old" ;;
+      [0-9]*.[0-9]*.[0-9]* | .old-*) rm -rf "$old" ;;
     esac
   done
 

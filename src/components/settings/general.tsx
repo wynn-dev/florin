@@ -13,6 +13,7 @@ import {
 } from "@/components/settings/choices"
 import { capitalise } from "@/components/settings/mcp"
 import { Aside, SettingsRow, SettingsSection } from "@/components/settings/row"
+import { UpdateRows } from "@/components/settings/updates"
 import { THEMES } from "@/components/app-sidebar"
 import { Button } from "@/components/ui/button"
 import {
@@ -98,6 +99,7 @@ export function GeneralSettings() {
       <ExchangeRatesRow />
       <PublicAddressRow settings={settings.data} />
       <ExportRow />
+      <UpdateRows />
       <SignOutRow />
     </SettingsSection>
   )

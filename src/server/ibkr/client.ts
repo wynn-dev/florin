@@ -6,7 +6,7 @@
 // generating" (1019) is waited for and asked again; every other error goes
 // back to the caller, so a bad token is never retried into a block (1025).
 // The token travels in the query string: request URLs are never logged.
-import pkg from "../../../package.json"
+import { florinVersion } from "../version"
 import { IbkrError, flexError } from "./errors"
 import { parseXml, rootName } from "./xml"
 
@@ -113,7 +113,7 @@ async function call(
   let response: Response
   try {
     response = await (options.fetch ?? fetch)(url, {
-      headers: { "User-Agent": `florin/${pkg.version}` },
+      headers: { "User-Agent": `florin/${florinVersion()}` },
       signal: AbortSignal.timeout(120_000),
     })
   } catch {
