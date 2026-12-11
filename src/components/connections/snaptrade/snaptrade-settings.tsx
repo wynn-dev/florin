@@ -1,13 +1,17 @@
-// Settings › Connections › SnapTrade: the keys, the account it keeps, the
-// last sync with Sync now, an error in plain words when there is one, and
-// Disconnect. The section heading is the Settings page's.
+// Settings › Connections › SnapTrade: the keys, every linked account with
+// Unlink, Link account to add another, the last sync with Sync now, errors in
+// plain words when there are any, and Disconnect. The section heading is the
+// Settings page's.
 import { useState } from "react"
+import { toast } from "sonner"
 import { ConnectSnapTradeDialog } from "./connect-snaptrade-dialog"
 import {
   useDisconnectSnapTrade,
   useSnapTradeStatus,
   useSyncSnapTrade,
+  useUnlinkSnapTradeAccount,
 } from "./use-snaptrade"
+import type { SnapTradeDialogMode } from "./connect-snaptrade-dialog"
 import type { SnapTradeStatus } from "@/shared/snaptrade"
 import { formatDate, formatDayTime } from "@/lib/format"
 import { Money } from "@/components/money"
@@ -30,11 +34,12 @@ export function SnapTradeSettings() {
 }
 
 function Rows({ status }: { status: SnapTradeStatus }) {
-  const [dialog, setDialog] = useState<"keys" | "account" | null>(null)
+  const [dialog, setDialog] = useState<SnapTradeDialogMode | null>(null)
   const sync = useSyncSnapTrade()
+  const unlink = useUnlinkSnapTradeAccount()
   const disconnect = useDisconnectSnapTrade()
   const running = status.running || sync.isPending
-  const account = status.account
+  const hasAccountErrors = status.accounts.some((a) => a.lastError)
 
   return (
     <>
@@ -44,39 +49,70 @@ function Rows({ status }: { status: SnapTradeStatus }) {
             ? `Set${status.keys.setAt ? ` · added ${formatDate(status.keys.setAt.slice(0, 10))}` : ""}`
             : "Not set"}
         </Aside>
-        <Button variant="outline" size="sm" onClick={() => setDialog("keys")}>
-          {status.keys.set ? "Change" : "Connect"}
-        </Button>
-      </SettingsRow>
-      {status.keys.set && (
-        <SettingsRow
-          title={
-            account ? (
-              <a href={`/accounts/${account.id}`} className="hover:underline">
-                {account.name}
-              </a>
-            ) : (
-              "Account"
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={() =>
+            setDialog(
+              status.keys.set && status.accounts.length > 0 ? "keys" : "connect"
             )
           }
         >
-          {account ? (
-            account.value !== null && (
-              <Money
-                cents={account.value}
-                currency={account.currency}
-                className="text-sm"
-              />
-            )
-          ) : (
-            <Aside>None chosen</Aside>
-          )}
+          {status.keys.set ? "Change" : "Connect"}
+        </Button>
+      </SettingsRow>
+      {status.keys.set &&
+        status.accounts.map((account) => (
+          <div key={account.id} className="border-b py-3">
+            <div className="flex min-h-8 items-center justify-between gap-4 sm:gap-6">
+              <a
+                href={`/accounts/${account.id}`}
+                className="min-w-0 truncate text-sm font-medium hover:underline"
+              >
+                {account.name}
+              </a>
+              <div className="flex shrink-0 items-center gap-2">
+                {account.value !== null && (
+                  <Money
+                    cents={account.value}
+                    currency={account.currency}
+                    className="text-sm"
+                  />
+                )}
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="text-muted-foreground"
+                  disabled={unlink.isPending || running}
+                  onClick={() =>
+                    unlink.mutate(account.id, {
+                      onError: (e) => toast.error(e.message),
+                    })
+                  }
+                >
+                  Unlink
+                </Button>
+              </div>
+            </div>
+            {account.lastError && (
+              <p role="alert" className="mt-1 text-sm text-negative">
+                {account.lastError}
+              </p>
+            )}
+          </div>
+        ))}
+      {status.keys.set && (
+        <SettingsRow
+          title={status.accounts.length ? "Another account" : "Accounts"}
+        >
+          {!status.accounts.length && <Aside>None linked</Aside>}
           <Button
             variant="outline"
             size="sm"
-            onClick={() => setDialog("account")}
+            disabled={running}
+            onClick={() => setDialog("link")}
           >
-            {account ? "Change" : "Choose"}
+            Link account
           </Button>
         </SettingsRow>
       )}
@@ -100,7 +136,7 @@ function Rows({ status }: { status: SnapTradeStatus }) {
           </Button>
         </SettingsRow>
       )}
-      {status.keys.set && status.lastError && (
+      {status.keys.set && status.lastError && !hasAccountErrors && (
         <p role="alert" className="border-b py-3 text-sm text-negative">
           {status.lastError}
         </p>
@@ -111,7 +147,11 @@ function Rows({ status }: { status: SnapTradeStatus }) {
             variant="outline"
             size="sm"
             disabled={disconnect.isPending || running}
-            onClick={() => disconnect.mutate()}
+            onClick={() =>
+              disconnect.mutate(undefined, {
+                onError: (e) => toast.error(e.message),
+              })
+            }
           >
             Disconnect
           </Button>
@@ -121,7 +161,8 @@ function Rows({ status }: { status: SnapTradeStatus }) {
         <ConnectSnapTradeDialog
           open
           onOpenChange={(open) => !open && setDialog(null)}
-          savedKeys={dialog === "account"}
+          mode={dialog}
+          linkedExternalIds={status.accounts.map((a) => a.externalId)}
         />
       )}
     </>

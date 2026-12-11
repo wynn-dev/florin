@@ -265,8 +265,9 @@ function readActivity(
   if (
     amount !== 0 &&
     (type === "CONTRIBUTION" ||
+      type === "DEPOSIT" ||
       type === "WITHDRAWAL" ||
-      (type === "TRANSFER" && !symbol))
+      (type === "TRANSFER" && (!symbol || a.instrument?.kind === "cash")))
   )
     return {
       amount,

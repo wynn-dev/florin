@@ -1,13 +1,14 @@
-// Syncing one brokerage account through SnapTrade into a florin investment
-// account (provider "snaptrade", externalId = SnapTrade's account id). The
+// Syncing brokerage accounts through SnapTrade into florin investment
+// accounts (provider "snaptrade", externalId = SnapTrade's account id). The
 // keys live in config.json (secrets.ts). The daily job ("snaptrade", in
 // job-list.ts) and Sync now both run syncSnapTrade through the job runner,
-// so the last success and error are the job's. A sync replaces the
-// holdings, records the day's value and brings in new transactions through
-// importTransactions (rules, duplicate-skipping, transfers on arrival), in
-// one database transaction and one Activity entry. Rows already brought in
-// from Schwab's files take SnapTrade's id instead of coming in twice.
-import { and, eq, inArray, like, ne, sql } from "drizzle-orm"
+// syncing each linked account independently so one failure doesn't stop the
+// others. Each account's sync replaces its holdings, records the day's value
+// and brings in new transactions through importTransactions (rules,
+// duplicate-skipping, transfers on arrival), in one database transaction and
+// one Activity entry. Rows already brought in from Schwab's files take
+// SnapTrade's id instead of coming in twice.
+import { and, asc, eq, inArray, like, sql } from "drizzle-orm"
 import { db, schema } from "../db"
 import { getJob, runJobNow } from "../jobs"
 import { deleteSecret, getSecret, secretInfo, setSecret } from "../secrets"
@@ -19,6 +20,7 @@ import {
   importTransactions,
   inBatch,
   linkAccount,
+  listAccounts as listFlorinAccounts,
   pairOneToOne,
   replaceHoldings,
   setAccountValue,
@@ -48,54 +50,132 @@ import type {
   SnapTradeAccount,
   SnapTradeConnect,
   SnapTradeKeys,
+  SnapTradeLinked,
   SnapTradeStatus,
 } from "@/shared/snaptrade"
 
 export const SNAPTRADE_JOB = "snaptrade"
 export const SNAPTRADE_EVERY_MS = 24 * 60 * 60 * 1000
 export const KEYS_KEY = "snaptrade.keys"
+const STATE_KEY = "snaptrade.state"
 /** Days of overlap with the newest transaction florin has, so late postings are caught. */
 const OVERLAP_DAYS = 30
 
-const { accounts, accountValues, transactions } = schema
+const { accounts, accountValues, jobs, settings, transactions } = schema
+
+type AccountSyncState = {
+  lastSyncAt: string | null
+  lastError: string | null
+}
+
+type SnapTradeState = {
+  /** Error that stopped the whole sync before individual accounts (bad keys, SnapTrade down). */
+  connectionError: string | null
+  accounts: Record<string, AccountSyncState>
+}
 
 function savedKeys(): SnapTradeKeys | null {
   const saved = getSecret(KEYS_KEY)
   return saved ? (JSON.parse(saved) as SnapTradeKeys) : null
 }
 
-function linkedAccount(): Account | null {
+function readState(): { state: SnapTradeState; hasSaved: boolean } {
   const row = db()
+    .select({ value: settings.value })
+    .from(settings)
+    .where(eq(settings.key, STATE_KEY))
+    .get()
+  if (!row)
+    return { state: { connectionError: null, accounts: {} }, hasSaved: false }
+  try {
+    const parsed = JSON.parse(row.value) as Partial<SnapTradeState>
+    return {
+      state: {
+        connectionError:
+          typeof parsed.connectionError === "string"
+            ? parsed.connectionError
+            : null,
+        accounts:
+          parsed.accounts && typeof parsed.accounts === "object"
+            ? parsed.accounts
+            : {},
+      },
+      hasSaved: true,
+    }
+  } catch {
+    return { state: { connectionError: null, accounts: {} }, hasSaved: false }
+  }
+}
+
+function saveState(state: SnapTradeState): void {
+  const value = JSON.stringify(state)
+  db()
+    .insert(settings)
+    .values({ key: STATE_KEY, value })
+    .onConflictDoUpdate({ target: settings.key, set: { value } })
+    .run()
+}
+
+function clearState(): void {
+  db().delete(settings).where(eq(settings.key, STATE_KEY)).run()
+}
+
+function setJobError(error: string | null): void {
+  db()
+    .update(jobs)
+    .set({ lastError: error })
+    .where(eq(jobs.name, SNAPTRADE_JOB))
+    .run()
+}
+
+function linkedAccounts(): Account[] {
+  return db()
     .select({ id: accounts.id })
     .from(accounts)
     .where(eq(accounts.provider, "snaptrade"))
-    .get()
-  return row ? getAccount(row.id) : null
+    .orderBy(asc(accounts.id))
+    .all()
+    .map((r) => getAccount(r.id))
 }
 
 export function getSnapTradeStatus(): SnapTradeStatus {
   const keys = secretInfo(KEYS_KEY)
-  const account = linkedAccount()
-  const latest = account
-    ? db()
-        .select({ date: accountValues.date, value: accountValues.value })
-        .from(accountValues)
-        .where(eq(accountValues.accountId, account.id))
-        .orderBy(sql`${accountValues.date} desc`)
-        .get()
-    : undefined
+  const linked = linkedAccounts()
+  const { state, hasSaved } = readState()
   const job = getJob(SNAPTRADE_JOB)
-  return {
-    configured: keys.set && account !== null,
-    keys,
-    account: account && {
+  const items: SnapTradeLinked[] = linked.map((account) => {
+    const latest = db()
+      .select({ date: accountValues.date, value: accountValues.value })
+      .from(accountValues)
+      .where(eq(accountValues.accountId, account.id))
+      .orderBy(sql`${accountValues.date} desc`)
+      .get()
+    const per = state.accounts[String(account.id)]
+    // Before the first sync after upgrading from single-account SnapTrade,
+    // carry over the job's last sync time and error so nothing looks blank.
+    const lastSyncAt = hasSaved ? (per?.lastSyncAt ?? null) : job.lastSuccessAt
+    const lastError = hasSaved ? (per?.lastError ?? null) : job.lastError
+    return {
       id: account.id,
       name: account.name,
+      externalId: account.externalId ?? "",
       currency: account.currency,
       value: latest?.value ?? null,
       asOf: latest?.date ?? null,
-    },
-    lastSyncAt: job.lastSuccessAt,
+      lastSyncAt,
+      lastError,
+    }
+  })
+  const syncTimes = [
+    job.lastSuccessAt,
+    ...items.map((a) => a.lastSyncAt),
+  ].filter((t): t is string => !!t)
+  const lastSyncAt = syncTimes.length ? syncTimes.sort().at(-1)! : null
+  return {
+    configured: keys.set && items.length > 0,
+    keys,
+    accounts: items,
+    lastSyncAt,
     lastError: job.lastError,
     running: job.running,
   }
@@ -137,11 +217,13 @@ function brokerName(connection: RawConnection | undefined): string {
   )
 }
 
-async function remoteAccounts(
-  keys: SnapTradeKeys
-): Promise<
-  { account: RawAccount; broker: string; connection?: RawConnection }[]
-> {
+type RemoteAccount = {
+  account: RawAccount
+  broker: string
+  connection?: RawConnection
+}
+
+async function remoteAccounts(keys: SnapTradeKeys): Promise<RemoteAccount[]> {
   const [list, connections] = await Promise.all([
     listAccounts(keys),
     listConnections(keys),
@@ -171,9 +253,24 @@ export async function listSnapTradeAccounts(
   }))
 }
 
+/** A clear name for a newly created investment account: the broker, or broker · display name if that name is already taken. */
+function newAccountName(found: RemoteAccount): string {
+  const base = found.broker === "the brokerage" ? "Brokerage" : found.broker
+  const taken = listFlorinAccounts().some(
+    (a) => !a.closed && a.name.toLowerCase() === base.toLowerCase()
+  )
+  if (!taken) return base
+  const extra =
+    found.account.display_name?.trim() ||
+    found.account.masked_account_number?.trim() ||
+    ""
+  return extra ? `${base} · ${extra}` : base
+}
+
 /**
  * Keeps the keys (checked with SnapTrade first), links SnapTrade's account
- * to the chosen florin investment account (or a new one), and syncs it.
+ * to the chosen florin investment account (or a new one named after the
+ * brokerage) without disturbing any other linked SnapTrade account, and syncs.
  * Nothing is kept when the keys or the account don't check out.
  */
 export async function connectSnapTrade(
@@ -182,7 +279,10 @@ export async function connectSnapTrade(
 ): Promise<SnapTradeStatus> {
   const keys = keysFrom(input)
   const fresh = checkKeys(input)
-  if (typeof input.snaptradeAccountId !== "string")
+  if (
+    typeof input.snaptradeAccountId !== "string" ||
+    !input.snaptradeAccountId.trim()
+  )
     throw new InvalidInput("Pick SnapTrade's account to sync.")
   const found = (await remoteAccounts(keys)).find(
     (r) => r.account.id === input.snaptradeAccountId
@@ -199,12 +299,32 @@ export async function connectSnapTrade(
       "SnapTrade doesn't say which currency the account is in. Try again later."
     )
 
+  const alreadyLinked = db()
+    .select({ id: accounts.id, name: accounts.name })
+    .from(accounts)
+    .where(
+      and(
+        eq(accounts.provider, "snaptrade"),
+        eq(accounts.externalId, found.account.id)
+      )
+    )
+    .get()
+
   let target: Account | null = null
   if (input.accountId !== null && input.accountId !== undefined) {
-    target = getAccount(Number(input.accountId))
+    if (
+      typeof input.accountId !== "number" ||
+      !Number.isSafeInteger(input.accountId)
+    )
+      throw new InvalidInput("Pick an investment account, or create one.")
+    target = getAccount(input.accountId)
     if (target.type !== "investment")
       throw new InvalidInput(
         `${target.name} isn't an investment account. Pick an investment account, or create one.`
+      )
+    if (target.closed)
+      throw new InvalidInput(
+        `${target.name} is closed. Pick an open investment account, or create one.`
       )
     if (target.currency !== currency)
       throw new InvalidInput(
@@ -214,19 +334,22 @@ export async function connectSnapTrade(
       throw new InvalidInput(
         `${target.name} is kept up to date by another connection. Pick another account, or create one.`
       )
+    if (
+      target.provider === "snaptrade" &&
+      target.externalId !== found.account.id
+    )
+      throw new InvalidInput(
+        `${target.name} is already linked to another SnapTrade account. Pick another account, or create one.`
+      )
   }
+  if (alreadyLinked && alreadyLinked.id !== target?.id)
+    throw new InvalidInput(
+      `${found.broker}'s account is already linked to ${alreadyLinked.name}. Unlink it first to move it.`
+    )
 
   if (fresh) setSecret(KEYS_KEY, JSON.stringify(fresh))
-  for (const other of db()
-    .select({ id: accounts.id })
-    .from(accounts)
-    .where(
-      and(eq(accounts.provider, "snaptrade"), ne(accounts.id, target?.id ?? 0))
-    )
-    .all())
-    linkAccount(actor, other.id, { provider: null, externalId: null })
   target ??= createAccount(actor, {
-    name: found.broker === "the brokerage" ? "Brokerage" : found.broker,
+    name: newAccountName(found),
     type: "investment",
     currency,
     onBudget: false,
@@ -236,15 +359,71 @@ export async function connectSnapTrade(
     externalId: found.account.id,
   })
   await runJobNow(SNAPTRADE_JOB)
+  // If a sync was already in flight before this account was linked, run once
+  // more so the new account syncs right away.
+  const after = readState()
+  if (
+    after.hasSaved &&
+    !after.state.connectionError &&
+    !after.state.accounts[String(target.id)]
+  )
+    await runJobNow(SNAPTRADE_JOB)
   return getSnapTradeStatus()
 }
 
-/** Forgets the keys. The account and its history stay, kept by hand from now on. */
+/** Replaces the saved SnapTrade keys after checking them with SnapTrade, keeping all linked accounts intact. */
+export async function updateSnapTradeKeys(
+  input: unknown
+): Promise<SnapTradeStatus> {
+  checkObject(input, "the body")
+  const keys = checkKeys(input as Partial<SnapTradeKeys>)
+  if (!keys)
+    throw new InvalidInput(
+      "Paste the Client ID and Consumer Key from SnapTrade's API Key page."
+    )
+  await remoteAccounts(keys)
+  setSecret(KEYS_KEY, JSON.stringify(keys))
+  if (linkedAccounts().length) await runJobNow(SNAPTRADE_JOB)
+  return getSnapTradeStatus()
+}
+
+/** Unlinks one florin account from SnapTrade; other linked accounts and the saved keys stay intact. */
+export function unlinkSnapTradeAccount(
+  actor: Actor,
+  accountId: number
+): SnapTradeStatus {
+  const account = getAccount(accountId)
+  if (account.provider !== "snaptrade")
+    throw new InvalidInput(`${account.name} isn't linked to SnapTrade.`)
+  linkAccount(actor, account.id, { provider: null, externalId: null })
+  const { state, hasSaved } = readState()
+  if (hasSaved) {
+    delete state.accounts[String(account.id)]
+    saveState(state)
+  }
+  const remaining = linkedAccounts()
+  if (!state.connectionError) {
+    const errors = remaining
+      .map((a) => {
+        const err = state.accounts[String(a.id)]?.lastError
+        if (!err) return null
+        return remaining.length > 1 && !err.includes(a.name)
+          ? `${a.name}: ${err}`
+          : err
+      })
+      .filter((e): e is string => !!e)
+    setJobError(errors.length ? errors.join(" ") : null)
+  }
+  return getSnapTradeStatus()
+}
+
+/** Forgets the keys and unlinks every SnapTrade account. The accounts and their history stay, kept by hand from now on. */
 export function disconnectSnapTrade(actor: Actor): SnapTradeStatus {
   deleteSecret(KEYS_KEY)
-  const account = linkedAccount()
-  if (account)
+  for (const account of linkedAccounts())
     linkAccount(actor, account.id, { provider: null, externalId: null })
+  clearState()
+  setJobError(null)
   return getSnapTradeStatus()
 }
 
@@ -254,14 +433,79 @@ export async function syncSnapTradeNow(): Promise<SnapTradeStatus> {
   return getSnapTradeStatus()
 }
 
-/** The job: syncs the linked account; does nothing until one is connected. */
+/** The job: syncs every linked account independently; does nothing until one is connected. */
 export async function syncSnapTrade(): Promise<void> {
   const keys = savedKeys()
-  const account = linkedAccount()
-  if (!keys || !account?.externalId) return
-  const found = (await remoteAccounts(keys)).find(
-    (r) => r.account.id === account.externalId
-  )
+  const linked = linkedAccounts().filter((a) => a.externalId)
+  if (!keys || !linked.length) return
+
+  const { state, hasSaved } = readState()
+  const priorJobSuccess = hasSaved ? null : getJob(SNAPTRADE_JOB).lastSuccessAt
+
+  let remotes: RemoteAccount[]
+  try {
+    remotes = await remoteAccounts(keys)
+  } catch (error) {
+    const message =
+      error instanceof SnapTradeError
+        ? error.message
+        : "Something went wrong talking to SnapTrade."
+    if (!(error instanceof SnapTradeError))
+      console.error("florin: SnapTrade sync failed:", error)
+    const cleared: Record<string, AccountSyncState> = {}
+    for (const account of linked) {
+      const prev = state.accounts[String(account.id)]
+      cleared[String(account.id)] = {
+        lastSyncAt: hasSaved ? (prev?.lastSyncAt ?? null) : priorJobSuccess,
+        lastError: null,
+      }
+    }
+    saveState({ connectionError: message, accounts: cleared })
+    throw error instanceof SnapTradeError ? error : new SnapTradeError(message)
+  }
+
+  const next: SnapTradeState = { connectionError: null, accounts: {} }
+  const errors: string[] = []
+  for (const account of linked) {
+    const prev = state.accounts[String(account.id)]
+    const prevSyncAt = hasSaved ? (prev?.lastSyncAt ?? null) : priorJobSuccess
+    try {
+      await syncOneAccount(keys, account, remotes)
+      next.accounts[String(account.id)] = {
+        lastSyncAt: new Date().toISOString(),
+        lastError: null,
+      }
+    } catch (error) {
+      const raw =
+        error instanceof SnapTradeError
+          ? error.message
+          : "Something went wrong syncing with SnapTrade."
+      if (!(error instanceof SnapTradeError))
+        console.error(
+          `florin: SnapTrade sync of ${account.name} failed:`,
+          error
+        )
+      next.accounts[String(account.id)] = {
+        lastSyncAt: prevSyncAt,
+        lastError: raw,
+      }
+      const labeled =
+        linked.length > 1 && !raw.includes(account.name)
+          ? `${account.name}: ${raw}`
+          : raw
+      errors.push(labeled)
+    }
+  }
+  saveState(next)
+  if (errors.length) throw new SnapTradeError(errors.join(" "))
+}
+
+async function syncOneAccount(
+  keys: SnapTradeKeys,
+  account: Account,
+  remotes: RemoteAccount[]
+): Promise<void> {
+  const found = remotes.find((r) => r.account.id === account.externalId)
   if (!found)
     throw new SnapTradeError(
       `SnapTrade no longer has the brokerage account behind ${account.name}. ${RELINK}`
@@ -317,11 +561,13 @@ type Tx = Parameters<Parameters<ReturnType<typeof db>["transaction"]>[0]>[0]
 /**
  * Rows that came in from Schwab's files before the account was connected
  * take the id of SnapTrade's matching row, so importTransactions skips it
- * and the person's edits stay. A match has the same amount within a few
- * days; a row without money (a split, a journal of shares) the same symbol,
- * as the two word its kind differently ("Stock Split" in the file, "Split"
- * from SnapTrade). Rows pair one to one: as many pairs as can be made, then
- * the same payee text, then the same shares, then the closest dates.
+ * and the person's edits stay. Only touches rows whose importedId starts
+ * with "schwab:"; non-Schwab accounts have none and return at once. A match
+ * has the same amount within a few days; a row without money (a split, a
+ * journal of shares) the same symbol, as the two word its kind differently
+ * ("Stock Split" in the file, "Split" from SnapTrade). Rows pair one to one:
+ * as many pairs as can be made, then the same payee text, then the same
+ * shares, then the closest dates.
  */
 function adoptFileRows(tx: Tx, accountId: number, rows: SnapTradeRow[]) {
   const files = tx

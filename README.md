@@ -267,29 +267,34 @@ Activity entry. If Schwab changes a file and a column florin needs is gone,
 the error names it. Agents do the same with the `import_schwab_files` tool.
 Long histories may need exporting in parts: Schwab caps an export's rows.
 
-## Sync Schwab through SnapTrade
+## Sync brokerages through SnapTrade
 
-SnapTrade's free Personal plan reads your Schwab account for florin, so it
-stays up to date without downloading files: once a day, and whenever you
-press Sync now, florin replaces the account's holdings, records its value for
-the day and adds new transactions, named as with Schwab's files (Bought,
-Sold, dividend, withholding tax, Interest, Fees, Deposit, Withdrawal).
+SnapTrade's free Personal plan reads your brokerage accounts (Schwab,
+tastytrade, and others SnapTrade supports) for florin, so they stay up to date
+without downloading files: once a day, and whenever you press Sync now, florin
+replaces each linked account's holdings, records its value for the day and adds
+new transactions (Bought, Sold, dividend, withholding tax, Interest, Fees,
+Deposit, Withdrawal).
 
 1. Sign up at [snaptrade.com](https://snaptrade.com) for the **Personal**
    plan and turn on two-factor authentication.
-2. In SnapTrade's dashboard, open **Connections** and link Schwab.
+2. In SnapTrade's dashboard, open **Connections** and link your brokerage(s).
 3. Open **API Key** and copy the **Client ID** and the **Consumer Key**.
 4. In florin: Settings › Connections › SnapTrade › Connect, paste both and
    choose Next.
-5. Pick the account to keep it in: an investment account already filled from
-   Schwab's files (its rows stay; florin adds only the ones it lacks), or a
-   new one. florin checks the keys with SnapTrade before it keeps them, then
-   syncs right away.
+5. Pick the account to keep it in: an existing investment account (for Schwab,
+   one already filled from Schwab's files keeps its rows and florin adds only
+   the ones it lacks), or a new one. florin checks the keys with SnapTrade
+   before it keeps them, then syncs right away.
+6. To sync another brokerage alongside the first, choose **Link account** in
+   Settings › Connections › SnapTrade and pick it from the list. Each linked
+   account syncs independently and can be unlinked on its own.
 
-SnapTrade's data is end of day. When SnapTrade loses its link to Schwab,
-florin says so on the account and in Settings: reconnect Schwab under
-Connections in SnapTrade's dashboard and florin picks up again on its own.
-Disconnecting forgets the keys and keeps the account and its history.
+SnapTrade's data is end of day. When SnapTrade loses its link to a brokerage,
+florin says so on that account and in Settings while the other linked accounts
+keep syncing: reconnect the brokerage under Connections in SnapTrade's
+dashboard and florin picks up again on its own. Disconnecting forgets the keys
+and keeps every account and its history.
 
 ## Rules
 

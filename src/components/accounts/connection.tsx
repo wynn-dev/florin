@@ -7,6 +7,7 @@ import { toast } from "sonner"
 import type { Account } from "@/shared/types"
 import type { BankLink } from "@/shared/enablebanking"
 import type { IbkrStatus } from "@/shared/ibkr"
+import type { SnapTradeStatus } from "@/shared/snaptrade"
 import { cn } from "@/lib/utils"
 import { formatDate, formatDateTime, formatRelative } from "@/lib/format"
 import {
@@ -116,11 +117,30 @@ function IbkrLine({ className }: { className?: string }) {
   )
 }
 
+function snaptradeAccountState(
+  status: SnapTradeStatus | undefined,
+  accountId: number
+) {
+  const linked = status?.accounts.find((a) => a.id === accountId)
+  const anyAccountError = status?.accounts.some((a) => a.lastError) ?? false
+  const lastSyncAt = linked?.lastSyncAt ?? status?.lastSyncAt ?? null
+  const lastError =
+    linked?.lastError ?? (anyAccountError ? null : (status?.lastError ?? null))
+  return { lastSyncAt, lastError }
+}
+
 /** "SnapTrade · synced 2 hr ago · Sync now", or the error and Open settings. */
-function SnapTradeLine({ className }: { className?: string }) {
+function SnapTradeLine({
+  accountId,
+  className,
+}: {
+  accountId: number
+  className?: string
+}) {
   const status = useSnapTradeStatus().data
   const sync = useSyncSnapTrade()
   const running = sync.isPending || status?.running
+  const { lastSyncAt, lastError } = snaptradeAccountState(status, accountId)
   return (
     <p
       className={cn(
@@ -129,17 +149,17 @@ function SnapTradeLine({ className }: { className?: string }) {
       )}
     >
       <span>SnapTrade</span>
-      {status?.lastSyncAt && !status.lastError && (
+      {lastSyncAt && !lastError && (
         <>
           <span aria-hidden>·</span>
-          <Relative iso={status.lastSyncAt} prefix="synced" />
+          <Relative iso={lastSyncAt} prefix="synced" />
         </>
       )}
-      {status?.lastError && (
+      {lastError && (
         <>
           <span aria-hidden>·</span>
           <span className="text-negative">
-            {status.lastError} ·{" "}
+            {lastError} ·{" "}
             <a
               href="/settings?section=connections#snaptrade"
               className="font-medium underline underline-offset-4"
@@ -182,7 +202,7 @@ export function ConnectionLine({
 }) {
   if (account.provider === "ibkr") return <IbkrLine className={className} />
   if (account.provider === "snaptrade")
-    return <SnapTradeLine className={className} />
+    return <SnapTradeLine accountId={account.id} className={className} />
   if (account.provider === "enablebanking")
     return <BankLine account={account} className={className} />
   return (
@@ -196,7 +216,8 @@ export function ConnectionLine({
 /** The list row's second line: "Manual", "Nordea · synced 2 hr ago", or what needs the person. */
 export function ConnectionState({ account }: { account: Account }) {
   if (account.provider === "ibkr") return <IbkrState />
-  if (account.provider === "snaptrade") return <SnapTradeState />
+  if (account.provider === "snaptrade")
+    return <SnapTradeState accountId={account.id} />
   if (account.provider === "enablebanking")
     return <BankState accountId={account.id} />
   return <>Manual</>
@@ -211,12 +232,12 @@ function IbkrState() {
   return <>Interactive Brokers</>
 }
 
-function SnapTradeState() {
+function SnapTradeState({ accountId }: { accountId: number }) {
   const status = useSnapTradeStatus().data
-  if (status?.lastError)
+  const { lastSyncAt, lastError } = snaptradeAccountState(status, accountId)
+  if (lastError)
     return <span className="text-negative">SnapTrade sync failed</span>
-  if (status?.lastSyncAt)
-    return <>SnapTrade · synced {formatRelative(status.lastSyncAt)}</>
+  if (lastSyncAt) return <>SnapTrade · synced {formatRelative(lastSyncAt)}</>
   return <>SnapTrade</>
 }
 
