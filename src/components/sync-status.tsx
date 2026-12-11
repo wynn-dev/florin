@@ -38,7 +38,12 @@ type IbkrStatus = {
 }
 type SnapTradeStatus = {
   configured: boolean
-  account: { name: string } | null
+  accounts: {
+    id: number
+    name: string
+    lastSyncAt: string | null
+    lastError: string | null
+  }[]
   lastSyncAt: string | null
   lastError: string | null
   running: boolean
@@ -157,19 +162,22 @@ export function useConnections() {
     })
   }
   if (snaptrade.data?.configured) {
-    connections.push({
-      key: "snaptrade",
-      name: snaptrade.data.account?.name ?? "SnapTrade",
-      lastSyncAt: snaptrade.data.lastSyncAt,
-      syncing: snaptrade.data.running,
-      problem: snaptrade.data.lastError
-        ? `Sync failed: ${snaptrade.data.lastError}`
-        : null,
-      tone: snaptrade.data.lastError ? "negative" : "ok",
-      action: "sync",
-      wait: null,
-      run: () => api("/connections/snaptrade/sync", { method: "POST" }),
-    })
+    const anyAccountError = snaptrade.data.accounts.some((a) => a.lastError)
+    for (const account of snaptrade.data.accounts) {
+      const error =
+        account.lastError ?? (anyAccountError ? null : snaptrade.data.lastError)
+      connections.push({
+        key: `snaptrade-${account.id}`,
+        name: account.name,
+        lastSyncAt: account.lastSyncAt ?? snaptrade.data.lastSyncAt,
+        syncing: snaptrade.data.running,
+        problem: error ? `Sync failed: ${error}` : null,
+        tone: error ? "negative" : "ok",
+        action: "sync",
+        wait: null,
+        run: () => api("/connections/snaptrade/sync", { method: "POST" }),
+      })
+    }
   }
   return connections
 }

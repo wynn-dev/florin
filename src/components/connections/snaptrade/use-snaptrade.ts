@@ -1,7 +1,7 @@
 // The SnapTrade connection's query and mutations, shared by SnapTradeSettings,
-// ConnectSnapTradeDialog and the account page. A sync changes the account's
-// values, holdings and transactions, so a finished one refreshes everything
-// that shows them.
+// ConnectSnapTradeDialog and the account page. A sync changes the linked
+// accounts' values, holdings and transactions, so a finished one refreshes
+// everything that shows them.
 import {
   queryOptions,
   useMutation,
@@ -65,6 +65,18 @@ export function useConnectSnapTrade() {
   })
 }
 
+export function useUpdateSnapTradeKeys() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (keys: SnapTradeKeys) =>
+      api<SnapTradeStatus>("/connections/snaptrade", {
+        method: "PATCH",
+        body: keys,
+      }),
+    onSuccess: (status) => settled(client, status),
+  })
+}
+
 export function useSyncSnapTrade() {
   const client = useQueryClient()
   return useMutation({
@@ -73,6 +85,17 @@ export function useSyncSnapTrade() {
     onSuccess: (status) => settled(client, status),
     onSettled: () =>
       client.invalidateQueries({ queryKey: snaptradeStatusQuery().queryKey }),
+  })
+}
+
+export function useUnlinkSnapTradeAccount() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (accountId: number) =>
+      api<SnapTradeStatus>(`/connections/snaptrade/accounts/${accountId}`, {
+        method: "DELETE",
+      }),
+    onSuccess: (status) => settled(client, status),
   })
 }
 

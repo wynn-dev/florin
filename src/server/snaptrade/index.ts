@@ -11,6 +11,8 @@ export {
   getSnapTradeStatus,
   listSnapTradeAccounts,
   syncSnapTradeNow,
+  unlinkSnapTradeAccount,
+  updateSnapTradeKeys,
 } from "./sync"
 
 /** respond() for the SnapTrade routes: SnapTrade's refusal or failure is 502 with its plain-words reason. */
