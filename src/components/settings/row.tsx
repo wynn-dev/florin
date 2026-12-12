@@ -46,15 +46,18 @@ export function SettingsRow({
   )
 }
 
-/** A group of rows under a small heading ("Enable Banking", "MCP"). */
+/** A group of rows under a small heading ("Banks", "Assistants"). */
 export function SettingsSection({
   id,
   title,
+  aside,
   action,
   children,
 }: {
   id?: string
   title?: string
+  /** Muted words beside the title: where it comes from, how often. */
+  aside?: ReactNode
   /** A button at the heading's right, e.g. [New token]. */
   action?: ReactNode
   children: ReactNode
@@ -62,9 +65,20 @@ export function SettingsSection({
   return (
     <section id={id} className="flex scroll-mt-20 flex-col">
       {title && (
-        <div className="flex h-10 items-center justify-between gap-4 border-b">
-          <h2 className="text-base font-semibold tracking-tight">{title}</h2>
-          {action}
+        <div className="flex min-h-10 items-center justify-between gap-4 border-b">
+          <div className="flex min-w-0 items-baseline gap-2">
+            <h2 className="shrink-0 text-base font-semibold tracking-tight">
+              {title}
+            </h2>
+            {aside && (
+              <span className="truncate text-[13px] text-muted-foreground">
+                {aside}
+              </span>
+            )}
+          </div>
+          {action && (
+            <div className="flex shrink-0 items-center gap-1">{action}</div>
+          )}
         </div>
       )}
       <div className="flex flex-col">{children}</div>
