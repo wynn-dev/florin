@@ -126,6 +126,8 @@ function selectTransactions(
 
 function filterConditions(f: TransactionFilter): SQL | undefined {
   const where: (SQL | undefined)[] = []
+  if (f.transactionId !== undefined)
+    where.push(eq(transactions.id, f.transactionId))
   if (f.accountId !== undefined)
     where.push(eq(transactions.accountId, f.accountId))
   const ids = checkAccountIds(f.accountIds)

@@ -1,11 +1,7 @@
 import { beforeAll, expect, test } from "vitest"
 import { useTempHome } from "./setup"
 import * as data from "@/server/data"
-import {
-  nextOffset,
-  olderThanPage,
-  scopeAmount,
-} from "@/components/transactions/ledger"
+import { nextOffset, scopeAmount } from "@/components/transactions/ledger"
 import {
   hasFilters,
   toFilter,
@@ -187,7 +183,7 @@ test("inclusive days, pending rows, income corrections and zero-net refunds keep
   ).toBe(1)
 })
 
-test("open is an editor destination, never a filter, and respects the ledger order", () => {
+test("open is an editor destination, never a filter on the main ledger", () => {
   const link = validateTransactionSearch({
     open: "312",
     change: 8,
@@ -199,10 +195,6 @@ test("open is an editor destination, never a filter, and respects the ledger ord
   expect(hasFilters({ open: 312 })).toBe(false)
   expect(validateTransactionSearch({ open: -1 }).open).toBeUndefined()
   expect(validateTransactionSearch({ open: true }).open).toBeUndefined()
-  const last = { date: "2026-03-10", id: 300 }
-  expect(olderThanPage({ date: "2026-03-10", id: 299 }, last)).toBe(true)
-  expect(olderThanPage({ date: "2026-03-10", id: 301 }, last)).toBe(false)
-  expect(olderThanPage({ date: "2026-03-09", id: 700 }, last)).toBe(true)
 })
 
 test("the scope line reads like the source report, including net refunds", () => {
@@ -211,4 +203,62 @@ test("the scope line reads like the source report, including net refunds", () =>
   expect(scopeAmount("goal", 0)).toBe(0)
   expect(scopeAmount("income", -300)).toBe(-300)
   expect(scopeAmount("cash", -300)).toBe(-300)
+})
+
+test("scope precedes a full excluded page and totals reconcile after edits", () => {
+  const month = { from: "2026-07-01", to: "2026-07-31" }
+  const income = data
+    .listCategoryGroups()
+    .flatMap((g) => g.categories)
+    .find((c) => c.name === "Income")!.id
+  const [debit, refund, excluded] = data.createTransactions("person", [
+    {
+      accountId: checking,
+      date: month.from,
+      categoryId: groceries,
+      amount: -4200,
+    },
+    {
+      accountId: checking,
+      date: month.from,
+      categoryId: groceries,
+      amount: 800,
+    },
+    ...Array.from({ length: 200 }, () => ({
+      accountId: checking,
+      date: month.to,
+      categoryId: income,
+      amount: 100,
+    })),
+  ])
+  const first = data.listTransactions({ ...month, limit: 200 })
+  expect(first.total).toBe(202)
+  expect(first.items).toHaveLength(200)
+  expect(first.items.every((t) => t.categoryId === income)).toBe(true)
+  const scoped = toFilter(
+    validateTransactionSearch({ ...month, scope: "spending" })
+  )
+  function check(ids: number[], amount: number) {
+    const page = data.listTransactions({ ...scoped, limit: 200 })
+    expect(page.items.map((t) => t.id)).toEqual(ids)
+    expect(page.total).toBe(ids.length)
+    expect(page.sums).toEqual([{ currency: "EUR", amount }])
+    expect(data.spendingReport(month).total).toBe(-amount)
+  }
+  check([refund.id, debit.id], -3400)
+  data.updateTransactions("person", [debit.id], { categoryId: income })
+  check([refund.id], 800)
+  data.updateTransaction("person", excluded.id, {
+    categoryId: groceries,
+    amount: -900,
+  })
+  check([excluded.id, refund.id], -100)
+  expect(
+    data
+      .listTransactions({ ...month, transactionId: debit.id })
+      .items.map((t) => t.id)
+  ).toEqual([debit.id])
+  expect(
+    data.listTransactions({ ...scoped, transactionId: debit.id }).total
+  ).toBe(0)
 })

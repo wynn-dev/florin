@@ -1,8 +1,4 @@
-import type {
-  Transaction,
-  TransactionPage,
-  TransactionScope,
-} from "@/shared/types"
+import type { TransactionPage, TransactionScope } from "@/shared/types"
 
 /** Kept, dimmed rows have left the server's uncategorised set. Don't skip
  * their replacements when loading another page of the review queue. */
@@ -21,18 +17,6 @@ export function nextOffset(
         ? p.items.filter((t) => t.categoryId === null).length
         : p.items.length),
     0
-  )
-}
-
-/** The ledger is sorted by date then id, both descending. Don't load even
- * older pages for a deleted row or a link outside the current filter. */
-export function olderThanPage(
-  target: Pick<Transaction, "id" | "date">,
-  last: Pick<Transaction, "id" | "date">
-) {
-  return (
-    target.date < last.date ||
-    (target.date === last.date && target.id < last.id)
   )
 }
 

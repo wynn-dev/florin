@@ -52,7 +52,7 @@ import {
   useLinkTransfer,
   useUpdateTransactions,
 } from "./queries"
-import { olderThanPage, scopeAmount } from "./ledger"
+import { scopeAmount } from "./ledger"
 import { dateLabel, hasFilters, scopes, toFilter } from "./search"
 import { TransactionSheet } from "./transaction-sheet"
 import { linkProblem } from "@/shared/transfers"
@@ -160,7 +160,7 @@ export function TransactionsTable({
       {
         ids: targets.map((t) => t.id),
         patch: { categoryId },
-        keep: !!search.uncategorized,
+        keep: !!search.uncategorized && !search.scope,
       },
       {
         onSuccess: () => clear(),
@@ -173,56 +173,39 @@ export function TransactionsTable({
   const loadMore = () => {
     if (more) void list.fetchNextPage()
   }
-  // A palette result or Activity entry can be many pages back. Only open a
-  // row actually in this query, and never turn a link into a bulk selection.
-  const target =
-    search.open && !editing ? rows.find((t) => t.id === search.open) : undefined
-  const lookup = useQuery(
-    transactionQueries.linked(
-      !editing && !target && list.hasNextPage ? search.open : undefined
-    )
-  )
-  const tail = rows.at(-1)
-  const seeking = lookup.data && tail && olderThanPage(lookup.data, tail)
+  // A link may be years back. Fetch just that row within the same filter,
+  // never all intervening pages. Keep it separate from selection and paging
+  // until the ledger reaches it, the person dismisses it or filters change.
+  const [pin, setPin] = useState<{ id: number; key: string } | null>(null)
+  const key = JSON.stringify(filter)
+  const linkedId = search.open ?? (pin?.key === key ? pin.id : undefined)
+  const loaded = linkedId ? rows.find((t) => t.id === linkedId) : undefined
+  const needsLookup = !!linkedId && !loaded && list.hasNextPage
+  const lookup = useQuery({
+    ...queries.transactions({ ...filter, transactionId: linkedId, limit: 1 }),
+    enabled: needsLookup,
+  })
+  const pinned = needsLookup ? lookup.data?.items[0] : undefined
+  const target = loaded ?? pinned
+  const waiting =
+    !list.data ||
+    list.isFetching ||
+    list.isError ||
+    !accountList.data ||
+    !categories.data ||
+    (needsLookup && lookup.isPending)
   useEffect(() => {
-    if (
-      !search.open ||
-      editing ||
-      !list.data ||
-      list.isFetching ||
-      list.isError ||
-      !accountList.data ||
-      !categories.data
-    )
-      return
+    if (!search.open || editing || waiting) return
     if (target) {
+      if (pinned) ledger.current?.scrollIntoView({ block: "start" })
       setEditing(target)
-    } else if (list.hasNextPage && lookup.isPending) {
-      return
-    } else if (list.hasNextPage && seeking) {
-      void list.fetchNextPage()
     } else {
       toast.error(
         lookup.error?.message ?? "This entry is no longer in these results."
       )
       setSearch({ ...search, open: undefined })
     }
-  }, [
-    search,
-    editing,
-    list.data,
-    list.isFetching,
-    list.isError,
-    list.hasNextPage,
-    list.fetchNextPage,
-    accountList.data,
-    categories.data,
-    target,
-    lookup.isPending,
-    lookup.error,
-    seeking,
-    setSearch,
-  ])
+  }, [search, editing, waiting, target, pinned, lookup.error, setSearch])
   const pending = search.uncategorized
     ? rows.filter((t) => t.categoryId === null && takesCategory(t, accounts))
     : []
@@ -367,6 +350,39 @@ export function TransactionsTable({
             </div>
           )}
         </div>
+        {pinned && !selecting && (
+          <div className="flex items-center gap-1 border-b border-rule bg-ink/8 px-2 text-sm">
+            <button
+              type="button"
+              className="flex min-h-12 min-w-0 flex-1 items-center gap-3 text-left"
+              aria-current="true"
+              onClick={() => setEditing(pinned)}
+            >
+              <span className="text-kicker">Linked entry</span>
+              <span className="shrink-0 text-muted-foreground">
+                {formatDate(pinned.date)}
+              </span>
+              <span className="min-w-0 flex-1 truncate">
+                {payeeText(pinned) || "No payee"}
+              </span>
+              {accounts.has(pinned.accountId) && (
+                <Money
+                  cents={pinned.amount}
+                  currency={accounts.get(pinned.accountId)!.currency}
+                  signed
+                />
+              )}
+            </button>
+            <Button
+              size="icon"
+              variant="ghost"
+              aria-label="Dismiss linked entry"
+              onClick={() => setPin(null)}
+            >
+              <XIcon />
+            </Button>
+          </div>
+        )}
         <div inert={busy || !!(search.open && !editing)} aria-busy={busy}>
           {compact ? (
             <PhoneList {...rowProps} selecting={selecting} />
@@ -389,7 +405,7 @@ export function TransactionsTable({
     )
   }
   return (
-    <div ref={ledger} className="flex min-w-0 flex-col gap-3">
+    <div ref={ledger} className="flex min-w-0 scroll-mt-14 flex-col gap-3">
       {scope && (
         <div className="flex min-h-9 flex-wrap items-center gap-x-2 gap-y-1 text-sm">
           <button
@@ -478,15 +494,20 @@ export function TransactionsTable({
         <Review
           queue={queue}
           accounts={accounts}
-          onClose={() => setQueue(null)}
+          onClose={() => {
+            setQueue(null)
+            if (scope) void list.refetch()
+          }}
         />
       )}
       <TransactionSheet
         open={editing !== null}
         onOpenChange={(open) => {
           if (open) return
-          if (search.open) setSearch({ ...search, open: undefined })
-          else setEditing(null)
+          if (search.open) {
+            setPin(pinned ? { id: pinned.id, key } : null)
+            setSearch({ ...search, open: undefined })
+          } else setEditing(null)
         }}
         transaction={editing}
         onNext={
