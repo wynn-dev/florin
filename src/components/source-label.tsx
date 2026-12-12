@@ -23,6 +23,25 @@ export function sourceName(
   return actor
 }
 
+/** What kind of source an actor is: the person, an MCP client, or florin's own sync, import and demo data. */
+export type SourceRole = "person" | "agent" | "sync" | "import" | "demo"
+
+export function sourceRole(actor: Actor): SourceRole {
+  if (actor === "person") return "person"
+  if (actor.startsWith("mcp:")) return "agent"
+  if (actor === "ibkr" || actor.startsWith("bank-sync")) return "sync"
+  if (actor.startsWith("import")) return "import"
+  return "demo"
+}
+
+const ROLE_TITLES: Record<SourceRole, string | undefined> = {
+  person: undefined,
+  agent: "MCP client",
+  sync: "Sync",
+  import: "File import",
+  demo: undefined,
+}
+
 export function SourceLabel({
   actor,
   bank,
@@ -35,7 +54,10 @@ export function SourceLabel({
   className?: string
 }) {
   return (
-    <span className={className ?? "font-medium"}>
+    <span
+      className={className ?? "font-medium"}
+      title={ROLE_TITLES[sourceRole(actor)]}
+    >
       {sourceName(actor, { bank, file })}
     </span>
   )
