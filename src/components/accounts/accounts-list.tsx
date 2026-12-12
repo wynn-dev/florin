@@ -9,7 +9,8 @@ import type { AddStep } from "./add-account"
 import type { Account } from "@/shared/types"
 import { cn } from "@/lib/utils"
 import { queries } from "@/lib/api"
-import { formatDate, formatMoney } from "@/lib/format"
+import { Money } from "@/components/money"
+import { formatDate } from "@/lib/format"
 import { Sparkline } from "@/components/charts"
 import { Page } from "@/components/page"
 import {
@@ -134,7 +135,16 @@ function Positions({
                 {missing ? "Known balances" : "Net balance"} · {currency}
               </p>
               <p className="text-display wrap-anywhere">
-                {value === null ? "—" : formatMoney(value, currency)}
+                {value === null ? (
+                  "—"
+                ) : (
+                  <Money
+                    cents={value}
+                    currency={currency}
+                    tabular={false}
+                    className="whitespace-normal"
+                  />
+                )}
               </p>
               {missing > 0 && (
                 <p className="text-sm text-warning">
@@ -180,9 +190,14 @@ function Positions({
                         Known
                       </span>
                     )}
-                    {amount === null
-                      ? "—"
-                      : formatMoney(amount, native ? title : currency)}
+                    {amount === null ? (
+                      "—"
+                    ) : (
+                      <Money
+                        cents={amount}
+                        currency={native ? title : currency}
+                      />
+                    )}
                   </span>
                 </div>
                 <Rows accounts={rows} currency={currency} group={group} />
@@ -283,10 +298,13 @@ function AccountRow({
       <span className="hidden flex-col items-end text-right tabular-nums @2xl:flex">
         {change && last ? (
           <>
-            {formatMoney(change.change, account.currency, {
-              signed: true,
-              symbol: foreign,
-            })}
+            <Money
+              cents={change.change}
+              currency={account.currency}
+              signed
+              symbol={foreign}
+              className="text-inherit"
+            />
             <span className="text-xs text-muted-foreground">
               {formatDate(points[0].date)} – {formatDate(last.date)}
             </span>
@@ -297,14 +315,14 @@ function AccountRow({
       </span>
       <span className="flex flex-col items-end gap-0.5 tabular-nums">
         <span className="font-medium">
-          {formatMoney(account.balance, account.currency)}
+          <Money cents={account.balance} currency={account.currency} />
         </span>
         {foreign &&
           (account.budgetBalance === null ? (
             <span className="text-xs text-warning">No {currency} rate</span>
           ) : (
             <span className="text-xs text-muted-foreground">
-              ≈ {formatMoney(account.budgetBalance, currency)}
+              ≈ <Money cents={account.budgetBalance} currency={currency} />
             </span>
           ))}
       </span>

@@ -6,6 +6,7 @@ import {
   position,
   snaptradeAccountState,
 } from "@/components/accounts/presentation"
+import { validateAccountSearch } from "@/components/accounts/search"
 import type { Holding } from "@/shared/types"
 import type { SnapTradeLinked, SnapTradeStatus } from "@/shared/snaptrade"
 
@@ -21,6 +22,29 @@ describe("accounts at a glance", () => {
         { closed: true, budgetBalance: 500 },
       ])
     ).toEqual({ value: 0, missing: 1 })
+  })
+  test("restores comparison and register without accepting a different account", () => {
+    const result = validateAccountSearch({
+      historyRange: "1M",
+      opening: "2026-11-28",
+      closing: "2026-12-05",
+      accountView: "activity",
+      asset: "invalid",
+      register: {
+        accountId: 99,
+        accountIds: [9],
+        from: "2026-11-29",
+        to: "2026-12-05",
+        categoryIds: [5],
+      },
+    })
+    expect(result).toEqual({
+      historyRange: "1M",
+      opening: "2026-11-28",
+      closing: "2026-12-05",
+      accountView: "activity",
+      register: { from: "2026-11-29", to: "2026-12-05", categoryIds: [5] },
+    })
   })
   test("compares only observations in the window, clamped to leap day", () => {
     const points = ["2024-02-28", "2024-02-29", "2024-03-31", "2024-04-01"].map(

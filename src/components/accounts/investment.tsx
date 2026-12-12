@@ -1,4 +1,5 @@
-import { useState } from "react"
+import { useAccountSearch } from "./search"
+import { Money } from "@/components/money"
 import { ChevronRightIcon } from "lucide-react"
 import { allocation } from "./presentation"
 import type { AccountValue, AssetClass, Holding } from "@/shared/types"
@@ -37,7 +38,7 @@ export function Holdings({
   currency: string
   valuation?: AccountValue
 }) {
-  const [filter, setFilter] = useState<AssetClass>()
+  const { search, update } = useAccountSearch()
   if (!rows.length) return <EmptyState title="No holdings reported" />
   const { total, asOf, weight } = allocation(rows)
   const classes = CLASSES.flatMap(([key, label]) => {
@@ -48,7 +49,7 @@ export function Holdings({
   })
   const active =
     asOf && classes.length > 1
-      ? classes.find((c) => c.key === filter)
+      ? classes.find((c) => c.key === search.asset)
       : undefined
   const shown = rows
     .filter((h) => !active || h.assetClass === active.key)
@@ -75,7 +76,9 @@ export function Holdings({
           )}
         </p>
         {asOf && (
-          <span className="text-figure">{formatMoney(total, currency)}</span>
+          <span className="text-figure">
+            <Money cents={total} currency={currency} />
+          </span>
         )}
       </div>
       {valuation &&
@@ -84,8 +87,13 @@ export function Holdings({
         valuation.value !== total && (
           <p className="mb-3 text-[13px] text-muted-foreground">
             Account value less reported holdings:{" "}
-            {formatMoney(valuation.value - total, currency, { signed: true })}.
-            Weights use holdings only.
+            <Money
+              cents={valuation.value - total}
+              currency={currency}
+              signed
+              className="text-inherit"
+            />
+            . Weights use holdings only.
           </p>
         )}
       {asOf && classes.length > 1 && (
@@ -99,7 +107,9 @@ export function Holdings({
               key={key}
               type="button"
               aria-pressed={active?.key === key}
-              onClick={() => setFilter(active?.key === key ? undefined : key)}
+              onClick={() =>
+                void update({ asset: active?.key === key ? undefined : key })
+              }
               className={cn(
                 "group flex min-w-0 flex-1 flex-col items-stretch gap-1 border-t-2 py-2 text-left outline-none hover:border-foreground focus-visible:ring-2 focus-visible:ring-ring",
                 active?.key === key && "border-ink"
@@ -114,7 +124,7 @@ export function Holdings({
                 )}
               </span>
               <span className="tabular-nums">
-                {formatMoney(value, currency)}
+                <Money cents={value} currency={currency} />
               </span>
             </button>
           ))}
@@ -123,7 +133,7 @@ export function Holdings({
       {active && (
         <button
           type="button"
-          onClick={() => setFilter(undefined)}
+          onClick={() => void update({ asset: undefined })}
           className="mb-1 min-h-9 text-[13px] underline underline-offset-4"
         >
           Show all {rows.length} holdings
@@ -198,7 +208,7 @@ export function Holdings({
               </span>
               <span>
                 <span className="sr-only">Value in {currency} </span>
-                {formatMoney(h.value, currency, { symbol: false })}
+                <Money cents={h.value} currency={currency} symbol={false} />
               </span>
               {pnl && (
                 <span className="hidden @3xl:block">
@@ -260,10 +270,11 @@ export function Holdings({
               </dl>
               {asOf && (
                 <p className="border-t pt-3 text-muted-foreground">
-                  Other holdings {formatMoney(total - h.value, currency)} · With{" "}
+                  Other holdings{" "}
+                  <Money cents={total - h.value} currency={currency} /> · With{" "}
                   {name}{" "}
                   <span className="font-medium text-foreground">
-                    {formatMoney(total, currency)}
+                    <Money cents={total} currency={currency} />
                   </span>
                 </p>
               )}

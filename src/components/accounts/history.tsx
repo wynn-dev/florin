@@ -1,4 +1,5 @@
-import { useState } from "react"
+import { useAccountSearch } from "./search"
+import { Money } from "@/components/money"
 import { ArrowDownIcon, ChevronDownIcon } from "lucide-react"
 import { RANGES, inRange, movement } from "./presentation"
 import type { Range } from "./presentation"
@@ -21,9 +22,10 @@ export function AccountHistory({
   snapshots: boolean
   onEntries: (dates: { from: string; to: string }) => void
 }) {
-  const [range, setRange] = useState<Range>("3M")
-  const [start, setStart] = useState<string>()
-  const [end, setEnd] = useState<string>()
+  const { search, update } = useAccountSearch()
+  const { historyRange, opening: start, closing: end } = search
+  const range =
+    !snapshots && historyRange === "All" ? "1Y" : (historyRange ?? "3M")
   if (points.length < 2) return null
   const shown = inRange(points, range)
   const last = shown.find((p) => p.date === end) ?? shown.at(-1)
@@ -53,9 +55,11 @@ export function AccountHistory({
           aria-label="History range"
           onValueChange={(next) => {
             if (!next) return
-            setRange(next as Range)
-            setStart(undefined)
-            setEnd(undefined)
+            void update({
+              historyRange: next as Range,
+              opening: undefined,
+              closing: undefined,
+            })
           }}
         >
           {RANGES.filter((item) => snapshots || item !== "All").map((item) => (
@@ -74,18 +78,16 @@ export function AccountHistory({
             series={[{ key: "value", label }]}
             currency={currency}
             height={160}
+            fill={false}
             baseline="auto"
             curve="linear"
             tooltipLabel={(d) => formatDate(String(d))}
             tooltipExtra={delta}
             onPointClick={(point) => {
-              if (point.date === shown[0].date) {
-                setStart(undefined)
-                setEnd(undefined)
-              } else {
-                if (point.date <= first.date) setStart(undefined)
-                setEnd(point.date)
-              }
+              void update({
+                opening: point.date <= first.date ? undefined : start,
+                closing: point.date === shown[0].date ? undefined : point.date,
+              })
             }}
           />
           <div className="border-rule grid grid-cols-2 items-center gap-x-4 gap-y-2 border-y py-3 text-sm tabular-nums sm:flex sm:flex-wrap sm:gap-x-5">
@@ -94,21 +96,26 @@ export function AccountHistory({
               options={shown.filter((p) => p.date < last.date)}
               point={first}
               currency={currency}
-              onSelect={setStart}
+              onSelect={(opening) => void update({ opening })}
             />
             <Observation
               label="Closing date"
               options={shown.filter((p) => p.date > first.date)}
               point={last}
               currency={currency}
-              onSelect={setEnd}
+              onSelect={(closing) => void update({ closing })}
             />
             <div aria-live="polite" className="flex flex-col gap-1">
               <span className="text-xs text-muted-foreground">
                 {snapshots ? "Change, not return" : "Balance change"}
               </span>
               <span className="font-medium">
-                {formatMoney(change.change, currency, { signed: true })}
+                <Money
+                  cents={change.change}
+                  currency={currency}
+                  signed
+                  className="text-inherit"
+                />
                 {snapshots && change.share !== null && (
                   <span className="ml-1.5 text-xs font-normal text-muted-foreground">
                     {formatPercent(change.share, { signed: true, digits: 1 })}
@@ -156,7 +163,7 @@ function Observation({
       <span className="flex items-center gap-1 text-xs text-muted-foreground">
         {formatDate(point.date)} <ChevronDownIcon className="size-3" />
       </span>
-      <span>{formatMoney(point.value, currency)}</span>
+      <Money cents={point.value} currency={currency} />
       <select
         aria-label={label}
         className="absolute inset-0 size-full cursor-pointer opacity-0"

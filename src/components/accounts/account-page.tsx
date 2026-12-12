@@ -1,4 +1,5 @@
 import { useRef, useState } from "react"
+import { Link } from "@tanstack/react-router"
 import { useQuery } from "@tanstack/react-query"
 import { ImportSchwabDialog } from "./import-schwab-dialog"
 import { ImportCsvDialog } from "@/components/transactions/import-csv-dialog"
@@ -9,9 +10,10 @@ import { Holdings } from "./investment"
 import { TYPE_LABELS, accountQueries } from "./queries"
 import { ConnectionLine } from "./connection"
 import type { Account } from "@/shared/types"
-import type { TransactionSearch } from "@/components/transactions/search"
+import { useAccountSearch } from "./search"
+import { Money } from "@/components/money"
 import { queries } from "@/lib/api"
-import { formatDate, formatMoney } from "@/lib/format"
+import { formatDate } from "@/lib/format"
 import { TransactionsTable } from "@/components/transactions/transactions-table"
 import { Page } from "@/components/page"
 import {
@@ -90,8 +92,7 @@ function AccountDetail({
     ...accountQueries.holdings(id),
     enabled: investment,
   })
-  const [tab, setTab] = useState<string>()
-  const [search, setSearch] = useState<TransactionSearch>({})
+  const { search, update } = useAccountSearch()
   const register = useRef<HTMLDivElement>(null)
   const linked = provider === "ibkr" || provider === "snaptrade"
   const showHoldings = linked || !!holdings.data?.length
@@ -99,8 +100,16 @@ function AccountDetail({
     <TransactionsTable
       accountId={id}
       runningBalance={values.data?.length === 0 && !showHoldings}
-      search={search}
-      onSearchChange={setSearch}
+      search={search.register ?? {}}
+      onSearchChange={(next) => void update({ register: next })}
+    />
+  )
+  const balance = (
+    <Money
+      cents={account.balance}
+      currency={currency}
+      tabular={false}
+      className="whitespace-normal"
     />
   )
   const uncleared = account.balance - account.clearedBalance
@@ -118,13 +127,29 @@ function AccountDetail({
             </p>
             <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 tabular-nums">
               <span className="text-display wrap-anywhere">
-                {formatMoney(account.balance, currency)}
+                {values.data?.length === 0 ? (
+                  <Link
+                    className="drill"
+                    to="/transactions"
+                    search={{ accountId: id }}
+                    title={`View transactions for ${account.name}`}
+                  >
+                    {balance}
+                  </Link>
+                ) : (
+                  balance
+                )}
               </span>
               {budget && currency !== budget && (
                 <span className="text-figure text-muted-foreground">
-                  {account.budgetBalance === null
-                    ? `No ${budget} rate`
-                    : `≈ ${formatMoney(account.budgetBalance, budget)}`}
+                  {account.budgetBalance === null ? (
+                    `No ${budget} rate`
+                  ) : (
+                    <>
+                      ≈{" "}
+                      <Money cents={account.budgetBalance} currency={budget} />
+                    </>
+                  )}
                 </span>
               )}
             </div>
@@ -143,8 +168,15 @@ function AccountDetail({
             )}
             {uncleared !== 0 && (
               <p className="text-sm text-muted-foreground tabular-nums">
-                {formatMoney(account.clearedBalance, currency)} cleared ·{" "}
-                {formatMoney(uncleared, currency, { signed: true })} uncleared
+                <Money cents={account.clearedBalance} currency={currency} />{" "}
+                cleared ·{" "}
+                <Money
+                  cents={uncleared}
+                  currency={currency}
+                  signed
+                  className="text-inherit"
+                />{" "}
+                uncleared
               </p>
             )}
             <div className="flex flex-wrap items-center gap-x-3">
@@ -172,12 +204,15 @@ function AccountDetail({
                 snapshots={!!latest}
                 currency={currency}
                 onEntries={(dates) => {
-                  setTab("activity")
-                  setSearch(dates)
-                  requestAnimationFrame(() => {
-                    register.current?.focus({ preventScroll: true })
-                    register.current?.scrollIntoView({ block: "start" })
-                  })
+                  void update({
+                    accountView: investment ? "activity" : undefined,
+                    register: dates,
+                  }).then(() =>
+                    requestAnimationFrame(() => {
+                      register.current?.focus({ preventScroll: true })
+                      register.current?.scrollIntoView({ block: "start" })
+                    })
+                  )
                 }}
               />
             )}
@@ -187,8 +222,12 @@ function AccountDetail({
       <div ref={register} tabIndex={-1} className="scroll-mt-4 outline-none">
         {investment ? (
           <Tabs
-            value={tab ?? (showHoldings ? "holdings" : "activity")}
-            onValueChange={setTab}
+            value={
+              search.accountView ?? (showHoldings ? "holdings" : "activity")
+            }
+            onValueChange={(v) =>
+              void update({ accountView: v === "holdings" ? v : "activity" })
+            }
             className="gap-4"
           >
             <TabsList variant="line" className="h-10!">
