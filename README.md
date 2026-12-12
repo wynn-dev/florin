@@ -19,7 +19,9 @@ More: [budget](docs/screenshots/budget-light.png) ·
 [investment account](docs/screenshots/investment-light.png) ·
 [reports](docs/screenshots/reports-light.png) ·
 [activity](docs/screenshots/activity-dark.png) ·
-[rules](docs/screenshots/rules-light.png) (all from the built-in demo data).
+[rules](docs/screenshots/rules-light.png) ·
+[subscriptions](docs/screenshots/subscriptions-light.png) ·
+[subscriptions on a phone](docs/screenshots/subscriptions-phone-dark.png) (all from the built-in demo data).
 
 ## Install
 
@@ -92,6 +94,26 @@ is never spending or income in Overview and Reports, whichever accounts it is
 between; the budget is different on purpose: a transfer to an off-budget
 account (an investment, say) given a category counts in that category, as
 money leaving the budget.
+
+## Subscriptions
+
+Subscriptions (in the sidebar, from Overview, or ⌘K) shows what the services
+you pay for regularly cost a month and a year, and what renews when. Coming up
+lays out the next five weeks as a strip of days, each day's expected charges a
+mark: pick a day, by click, tap or the arrow keys, to see what renews on it and
+for how much. Expected charges are projections and are kept apart from what was
+actually charged; a monthly plan on the 31st renews on the last day of shorter
+months. With several currencies the total is converted at today's rates and
+marked ≈; without a rate for one of them, each currency's total stands alone.
+
+Add one by hand with a name, amount, currency, how often and its next renewal;
+no history is needed. Florin also looks through your own cleared outgoing
+transactions on this device for the same amount from the same payee and account
+at a steady interval, and lists those as possible subscriptions with the
+charges behind them. They count only once you track them; Dismiss hides one for
+good (Undo brings it back). Stop tracking takes one out of the totals and Track
+again brings it back. None of this cancels anything with the provider or
+changes your transactions.
 
 ## The service
 
