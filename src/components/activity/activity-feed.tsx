@@ -362,7 +362,7 @@ export function ActivityRow({
   /** Inside a run: its header already names the source. */
   nested?: boolean
 }) {
-  const [open, setOpen] = useOpened(`entry-${entry.id}`, defaultOpen)
+  const [open, setOpen] = useOpened([`entry-${entry.id}`], defaultOpen)
   const target = useRef<HTMLDivElement>(null)
   useEffect(() => {
     if (defaultOpen)
@@ -414,13 +414,18 @@ export function ActivityRow({
 }
 
 // What's open stays open for the session: Back from a transaction an entry
-// touched finds the run and the entry as they were left.
+// touched finds the run and the entry as they were left. A run is known by
+// every entry in it, so one that grows meanwhile is still the one opened.
 const opened = new Set<string>()
-function useOpened(key: string, initial: boolean) {
-  const [open, setOpen] = useState(initial || opened.has(key))
+function useOpened(keys: string[], initial: boolean) {
+  const [open, setOpen] = useState(
+    initial || keys.some((key) => opened.has(key))
+  )
   const change = (next: boolean) => {
-    if (next) opened.add(key)
-    else opened.delete(key)
+    for (const key of keys) {
+      if (next) opened.add(key)
+      else opened.delete(key)
+    }
     setOpen(next)
   }
   return [open, change] as const
@@ -428,7 +433,10 @@ function useOpened(key: string, initial: boolean) {
 
 /** Several entries one source made minutes apart, as one line that opens to them. */
 function RunRow({ entries }: { entries: ActivityEntry[] }) {
-  const [open, setOpen] = useOpened(`run-${entries[0].id}`, false)
+  const [open, setOpen] = useOpened(
+    entries.map((e) => `run-${e.id}`),
+    false
+  )
   const first = entries.at(-1)!
   const last = entries[0]
   const span =

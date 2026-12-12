@@ -631,6 +631,15 @@ function toInput(
   if (transfer) {
     if (was?.type !== "transfer" || was.accountId !== transfer.accountId)
       patch.transferAccountId = transfer.accountId
+    // Into an account in the source's currency, the other leg mirrors the
+    // amount again, not what it received in the old one's.
+    if (
+      patch.transferAccountId &&
+      received === null &&
+      t.transferAmount !== null &&
+      t.transferAmount !== -v.amount!
+    )
+      patch.amount = v.amount!
     if (v.budgetCategoryId !== initial.budgetCategoryId)
       patch.categoryId = v.budgetCategoryId
     if (
