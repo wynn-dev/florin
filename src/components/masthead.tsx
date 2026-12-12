@@ -56,7 +56,11 @@ export function Masthead() {
           florin
         </Link>
         <nav aria-label="Main" className="flex items-stretch gap-4 lg:gap-6">
-          {NAV.map((item) => {
+          {/* Subscriptions has room here; the phone's bar stays at five. */}
+          {[
+            ...NAV,
+            { to: "/subscriptions", label: "Subscriptions" } as const,
+          ].map((item) => {
             const active = isActive(item.to, pathname)
             return (
               <Link

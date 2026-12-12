@@ -271,6 +271,12 @@ export function CommandPalette() {
                 {shortcut("G R")}
               </CommandItem>
               <CommandItem
+                onSelect={() => go(to("/subscriptions"))}
+                keywords={["renewals", "recurring"]}
+              >
+                Subscriptions
+              </CommandItem>
+              <CommandItem
                 onSelect={() => go(to("/activity"))}
                 keywords={["history", "log", "changes"]}
               >
@@ -317,6 +323,14 @@ export function CommandPalette() {
                 keywords={["file", "upload"]}
               >
                 Import CSV
+              </CommandItem>
+              <CommandItem
+                onSelect={() =>
+                  go(command("/subscriptions", "add-subscription"))
+                }
+                keywords={["recurring", "renewal"]}
+              >
+                Add subscription
               </CommandItem>
               <CommandItem
                 onSelect={() =>

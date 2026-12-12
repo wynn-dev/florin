@@ -97,6 +97,7 @@ export function invalidateAfterEdit(client: QueryClient) {
     "reports",
     "activity",
     "payees",
+    "subscriptions",
   ])
     void client.invalidateQueries({ queryKey: [key] })
 }
@@ -179,7 +180,13 @@ export function useUpdateTransactions() {
     },
     onSettled: (_data, _error, input) => {
       if (!input.keep) return invalidateAfterEdit(client)
-      for (const key of ["accounts", "budget", "reports", "activity"])
+      for (const key of [
+        "accounts",
+        "budget",
+        "reports",
+        "activity",
+        "subscriptions",
+      ])
         void client.invalidateQueries({ queryKey: [key] })
       void client.invalidateQueries({
         queryKey: ["transactions"],

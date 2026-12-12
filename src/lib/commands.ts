@@ -10,6 +10,7 @@ export type CommandName =
   | "import-csv"
   /** Focus the page's own search field ("/" anywhere). */
   | "focus-search"
+  | "add-subscription"
 
 /** How long a command waits for its page to mount before it is dropped. */
 const WAIT_MS = 3_000

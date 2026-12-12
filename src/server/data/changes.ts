@@ -126,7 +126,14 @@ const KIND_ENTITIES: Record<ActivityKind, Change["entity"][]> = {
   budget: ["budget"],
   accounts: ["account"],
   categories: ["category", "category group"],
-  settings: ["settings", "payee", "rule", "fx rate", "mcp token"],
+  settings: [
+    "settings",
+    "payee",
+    "rule",
+    "fx rate",
+    "mcp token",
+    "subscription",
+  ],
 }
 
 function kindOf(entity: string): ActivityKind {

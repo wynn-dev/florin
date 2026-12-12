@@ -9,6 +9,7 @@ import { ConnectBankDialog } from "@/components/connections/enable-banking/conne
 import { SpendingThisMonth } from "@/components/overview/spending-this-month"
 import { ThisMonth } from "@/components/overview/this-month"
 import { Page } from "@/components/page"
+import { RenewalsEntry } from "@/components/subscriptions/renewals-entry"
 import { EmptyState } from "@/components/states"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
@@ -74,6 +75,11 @@ function Overview() {
                 <ThisMonth currency={currency} />
                 <Separator />
                 <NeedsAttention />
+              </CardContent>
+            </Card>
+            <Card className="order-3 gap-0 pt-5 pb-3 shadow-none">
+              <CardContent className="px-5">
+                <RenewalsEntry />
               </CardContent>
             </Card>
             <Card className="order-3 gap-0 pt-5 pb-2 shadow-none">

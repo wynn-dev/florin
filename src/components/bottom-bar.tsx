@@ -1,6 +1,6 @@
 // The phone's navigation: a fixed bar with the five places, and the ⋯ menu
-// at the right of Home's header with sync state, Activity, Settings and the
-// theme. Search sits in every page's header (site-header.tsx).
+// at the right of Home's header with sync state, Activity, Subscriptions,
+// Settings and the theme. Search sits in every page's header (site-header.tsx).
 import { Link, useNavigate, useRouterState } from "@tanstack/react-router"
 import { EllipsisIcon } from "lucide-react"
 import { NAV, THEMES, isActive } from "@/components/nav"
@@ -99,6 +99,11 @@ export function PhoneMenu({ className }: { className?: string }) {
         )}
         <DropdownMenuItem onSelect={() => void navigate({ to: "/activity" })}>
           Activity
+        </DropdownMenuItem>
+        <DropdownMenuItem
+          onSelect={() => void navigate({ to: "/subscriptions" })}
+        >
+          Subscriptions
         </DropdownMenuItem>
         <DropdownMenuItem onSelect={() => void navigate({ to: "/settings" })}>
           Settings
