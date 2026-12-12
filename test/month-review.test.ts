@@ -3,6 +3,7 @@ import { useTempHome } from "./setup"
 import {
   canCompare,
   composition,
+  dateline,
   drivers,
   entries,
   period,
@@ -150,4 +151,14 @@ test("wealth uses converted closing balances, keeps overdrafts in owed and does 
       []
     )
   ).toEqual([])
+})
+
+test("dateline never implies a prior period with missing or shorter history", () => {
+  const daily = data.spendingByDay(month)
+  expect(dateline(daily, 29, "2024-02-01")).toBe(
+    "1–29 Mar · compared with 1–29 Feb"
+  )
+  expect(dateline(daily, 30, "2024-02-01")).toBe("1–30 Mar")
+  expect(dateline(daily, 1, "2024-02-02")).toBe("1 Mar")
+  expect(dateline(daily, 12, null)).toBe("1–12 Mar")
 })

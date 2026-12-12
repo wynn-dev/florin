@@ -1,48 +1,43 @@
-import { useState } from "react"
-import { keepPreviousData, useQuery } from "@tanstack/react-query"
+import type { UseQueryResult } from "@tanstack/react-query"
 import { Link } from "@tanstack/react-router"
 import {
   ArrowUpRightIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
 } from "lucide-react"
-import { live } from "./live"
 import { MonthChart } from "./month-chart"
-import { canCompare, drivers, entries, period } from "./month-review"
+import { canCompare, drivers, entries } from "./month-review"
 import type { SpendingByDay, SpendingReport } from "@/shared/reports"
 import { Money } from "@/components/money"
 import { QueryState, SkeletonRows } from "@/components/states"
-import { queries } from "@/lib/api"
 import {
   addDays,
   firstDay,
   formatDate,
   formatMoney,
   formatMonthShort,
-  formatQuantity,
 } from "@/lib/format"
 
 export function SpendingThisMonth({
   data,
   currency,
-  through,
+  day,
+  preview,
+  setPreview,
+  report,
   onChange,
 }: {
   data: SpendingByDay
   currency: string
-  through?: string
+  day: number
+  preview: number | null
+  setPreview: (day: number | null) => void
+  report: UseQueryResult<SpendingReport>
   onChange: (through?: string) => void
 }) {
-  const range = period(data, through)
-  const report = useQuery({
-    ...queries.spending(range),
-    ...live,
-    placeholderData: keepPreviousData,
-  })
-  const [preview, setPreview] = useState<number | null>(null)
   const { current, previous } = data
-  const day = preview ?? Number(range.to.slice(8))
-  const to = addDays(range.from, day - 1)
+  const from = firstDay(current.month)
+  const to = addDays(from, day - 1)
   const spent = current.days[day - 1]
   const daily = spent - (current.days[day - 2] ?? 0)
   const prior = previous.days[day - 1]
@@ -53,21 +48,17 @@ export function SpendingThisMonth({
   const headline = money(spent)
   const select = (next: number) => {
     setPreview(null)
-    onChange(
-      next === current.days.length ? undefined : addDays(range.from, next - 1)
-    )
+    onChange(next === current.days.length ? undefined : addDays(from, next - 1))
   }
   return (
     <section className="@container min-w-0 text-sm">
       <div className="flex items-center justify-between gap-2">
         <h2 className="text-kicker">
-          {spent < 0 ? "Net spending" : "Spent"} ·{" "}
-          {day > 1 && `${formatQuantity(1)}–`}
-          {formatQuantity(day)} {formatMonthShort(current.month)}
+          {spent < 0 ? "Net spending" : "Spent so far"}
         </h2>
         <Link
           to="/transactions"
-          search={entries(range.from, to)}
+          search={entries(from, to)}
           className="inline-flex min-h-11 shrink-0 items-center gap-1 text-[13px] text-muted-foreground hover:text-foreground md:min-h-9"
         >
           Entries <ArrowUpRightIcon className="size-3.5" />
@@ -75,7 +66,7 @@ export function SpendingThisMonth({
       </div>
       <Link
         to="/transactions"
-        search={entries(range.from, to)}
+        search={entries(from, to)}
         className="drill text-display mt-1 block w-fit max-w-full"
         style={{
           fontSize:
@@ -92,7 +83,7 @@ export function SpendingThisMonth({
             <Link
               to="/reports/$report"
               params={{ report: "spending" }}
-              search={{ range: "custom", from: range.from, to }}
+              search={{ range: "custom", from, to }}
               className="drill inline-flex min-h-11 items-center gap-1 md:min-h-9"
             >
               <span className="font-medium tabular-nums">
@@ -138,7 +129,7 @@ export function SpendingThisMonth({
         onPreview={setPreview}
         onSelect={select}
       />
-      {current.days.length > 1 && (history || through) && (
+      {current.days.length > 1 && (history || day !== current.days.length) && (
         <div className="flex min-h-11 flex-wrap items-center justify-between gap-x-2">
           <div className="-ml-2 flex items-center">
             <button
@@ -230,7 +221,7 @@ function Breakdown({
       </div>
       {rows.length ? (
         <div className="mt-2 tabular-nums">
-          <div className="text-kicker flex items-center justify-between py-2">
+          <div className="text-kicker hidden items-center justify-between py-2 @md:flex">
             <span>Category · {currency}</span>
             {compare && (
               <span>
@@ -261,12 +252,18 @@ function Breakdown({
                   </span>
                   {compare && (
                     <span className="truncate text-[13px] text-muted-foreground @md:shrink-0">
+                      <span className="@md:hidden">
+                        {formatMonthShort(previousFrom)}{" "}
+                      </span>
                       <Money
                         cents={previous}
                         currency={currency}
                         symbol={false}
                       />{" "}
                       →{" "}
+                      <span className="@md:hidden">
+                        {formatMonthShort(from)}{" "}
+                      </span>
                       <Money
                         cents={amount}
                         currency={currency}
@@ -278,12 +275,11 @@ function Breakdown({
                 <Money
                   cents={change}
                   currency={currency}
-                  symbol={false}
                   signed={compare}
                   className="min-w-16 text-right font-medium text-foreground @md:min-w-20"
                 />
                 {compare && (
-                  <span aria-hidden className="w-12 @md:w-16">
+                  <span aria-hidden className="hidden w-16 @md:block">
                     <span
                       className="block h-[3px] bg-chart-ink"
                       style={{

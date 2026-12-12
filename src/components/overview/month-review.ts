@@ -4,7 +4,13 @@ import type {
   SpendingReport,
 } from "@/shared/reports"
 import type { Account, BudgetMonth } from "@/shared/types"
-import { addDays, firstDay, lastDay } from "@/lib/format"
+import {
+  addDays,
+  firstDay,
+  lastDay,
+  formatQuantity,
+  formatMonthShort,
+} from "@/lib/format"
 
 // The server's last point is today in the configured time zone. Ignore a
 // bookmark from a previous month rather than mapping it to the same day here.
@@ -13,6 +19,23 @@ export function period({ current }: SpendingByDay, through?: string) {
   const end = addDays(from, current.days.length - 1)
   const to = through && through >= from && through <= end ? through : end
   return { from, to }
+}
+
+export function dateline(
+  { current, previous }: SpendingByDay,
+  day: number,
+  dataFrom?: string | null
+) {
+  const days =
+    day === 1
+      ? formatQuantity(1)
+      : `${formatQuantity(1)}–${formatQuantity(day)}`
+  const label = (month: string) => `${days} ${formatMonthShort(month)}`
+  return dataFrom &&
+    dataFrom <= firstDay(previous.month) &&
+    day <= previous.days.length
+    ? `${label(current.month)} · compared with ${label(previous.month)}`
+    : label(current.month)
 }
 
 // Spending's comparison clamps March 30 to February 28. Here the two

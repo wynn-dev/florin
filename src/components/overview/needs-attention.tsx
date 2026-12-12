@@ -5,10 +5,8 @@ import { toast } from "sonner"
 import { live } from "./live"
 import type { AttentionItem } from "@/shared/attention"
 import type { BudgetMonth } from "@/shared/types"
-import type { Connection } from "@/components/sync-status"
-import { ConnectionList } from "@/components/sync-status"
+import { ConnectionList, useConnections } from "@/components/sync-status"
 import { Money } from "@/components/money"
-import { transactionQueries } from "@/components/transactions/queries"
 import { QueryState } from "@/components/states"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -18,16 +16,19 @@ import { api, queries } from "@/lib/api"
 // Keep the bank and IBKR recovery actions from Attention. The ledger count
 // includes recent entries too, even during the agent's 24-hour grace period.
 export function NeedsAttention({
-  connections,
   budget,
   currency,
 }: {
-  connections: Connection[]
   budget?: BudgetMonth
   currency: string
 }) {
   const query = useQuery({ ...queries.attention(), ...live })
-  const review = useQuery({ ...transactionQueries.uncategorized(), ...live })
+  const connections = useConnections()
+  // The endpoint returns sums for every matching entry even with limit 1.
+  const review = useQuery({
+    ...queries.transactions({ uncategorized: true, limit: 1 }),
+    ...live,
+  })
   const person = query.data?.items.filter((item) => item.who === "person")
   const problems = connections.filter(
     (c) =>
@@ -42,12 +43,12 @@ export function NeedsAttention({
   if (
     person?.length === 0 &&
     !problems.length &&
-    review.data === 0 &&
+    review.data?.total === 0 &&
     !over.length
   )
     return null
   return (
-    <section className="border-rule flex flex-col gap-2 border-t pt-5 text-sm">
+    <section className="border-rule flex flex-col gap-2 border-b pb-5 text-sm">
       <h2 className="text-title">Needs you</h2>
       <QueryState
         query={query}
@@ -70,15 +71,32 @@ export function NeedsAttention({
         skeleton={<Skeleton className="h-5 w-full" />}
         error="Couldn’t count uncategorised entries."
       >
-        {(count) =>
+        {({ total: count, sums }) =>
           count > 0 && (
             <Link
               to="/transactions"
               search={{ uncategorized: true }}
               className="-mx-2 flex min-h-11 items-center justify-between gap-2 rounded-md px-2 hover:bg-muted/60 md:min-h-10"
             >
-              {count} {count === 1 ? "entry needs" : "entries need"} a category{" "}
-              <ArrowRightIcon className="size-3.5 text-muted-foreground" />
+              <span>
+                {sums.length === 1 && sums[0].amount < 0 ? (
+                  <>
+                    <Money
+                      cents={-sums[0].amount}
+                      currency={sums[0].currency}
+                    />{" "}
+                    uncategorised in {count} {count === 1 ? "entry" : "entries"}
+                  </>
+                ) : (
+                  <>
+                    {count} {count === 1 ? "entry needs" : "entries need"} a
+                    category
+                  </>
+                )}
+              </span>
+              <span className="inline-flex shrink-0 items-center gap-1 text-[13px] text-muted-foreground">
+                Review <ArrowRightIcon className="size-3.5" />
+              </span>
             </Link>
           )
         }

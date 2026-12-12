@@ -3,12 +3,11 @@ import { Link } from "@tanstack/react-router"
 import { ArrowUpRightIcon } from "lucide-react"
 import { live } from "./live"
 import { NeedsAttention } from "./needs-attention"
-import type { Connection } from "@/components/sync-status"
 import { planProgress } from "./month-review"
 import { Money } from "@/components/money"
 import { QueryState, SkeletonFigure } from "@/components/states"
 import { queries } from "@/lib/api"
-import { formatLeft, formatMonthShort } from "@/lib/format"
+import { formatLeft, lastDay } from "@/lib/format"
 import { cn } from "@/lib/utils"
 
 // A whole-month plan, independent of the selected date. Budget activity can
@@ -16,20 +15,19 @@ import { cn } from "@/lib/utils"
 export function ThisMonth({
   currency,
   month,
-  connections,
+  elapsed,
 }: {
   currency: string
   month: string
-  connections: Connection[]
+  elapsed?: number
 }) {
   const query = useQuery({ ...queries.budget(month), ...live })
   return (
     <>
+      <NeedsAttention currency={currency} budget={query.data} />
       <section className="space-y-3 text-sm">
         <div className="flex items-center justify-between">
-          <h2 className="text-title">
-            {formatMonthShort(month)} {query.data?.goal ? "goal" : "budget"}
-          </h2>
+          <h2 className="text-title">{query.data?.goal ? "Goal" : "Budget"}</h2>
           <Link
             to="/budget/$month"
             params={{ month }}
@@ -54,6 +52,11 @@ export function ThisMonth({
                       <Link
                         to="/transactions"
                         search={search}
+                        title={
+                          goal
+                            ? "Spending that counts towards the goal"
+                            : "Category activity, including transfers to accounts outside the budget"
+                        }
                         className="drill inline-flex min-h-11 items-center md:min-h-9"
                       >
                         <Money
@@ -68,8 +71,14 @@ export function ThisMonth({
                       </span>
                     </div>
                     <div
-                      aria-hidden
-                      className="h-[3px] overflow-hidden bg-muted"
+                      role="meter"
+                      aria-label={
+                        goal ? "Spending towards goal" : "Budget used"
+                      }
+                      aria-valuemin={0}
+                      aria-valuemax={target}
+                      aria-valuenow={Math.max(0, Math.min(used, target))}
+                      className="bg-rule relative h-[3px]"
                     >
                       <div
                         className={cn(
@@ -80,24 +89,27 @@ export function ThisMonth({
                           width: `${Math.max(0, Math.min(1, used / target)) * 100}%`,
                         }}
                       />
-                    </div>
-                    <div className="text-[13px] text-muted-foreground">
-                      {goal ? (
-                        <>
-                          <span
-                            className={cn(goal.left < 0 && "text-negative")}
-                          >
-                            {formatLeft(goal.left, currency)}
-                            {goal.left >= 0 && " left"}
-                          </span>
-                          {budget.groups.some((g) =>
-                            g.categories.some((c) => c.outsideGoal)
-                          ) && " · some categories excluded"}
-                        </>
-                      ) : (
-                        "Categorised only · includes transfers"
+                      {elapsed && (
+                        <span
+                          aria-hidden
+                          className="absolute -top-1 h-[11px] w-px bg-foreground/60"
+                          style={{
+                            left: `${(elapsed / Number(lastDay(month).slice(8))) * 100}%`,
+                          }}
+                        />
                       )}
                     </div>
+                    {goal && (
+                      <div className="text-[13px] text-muted-foreground">
+                        <span className={cn(goal.left < 0 && "text-negative")}>
+                          {formatLeft(goal.left, currency)}
+                          {goal.left >= 0 && " left"}
+                        </span>
+                        {budget.groups.some((g) =>
+                          g.categories.some((c) => c.outsideGoal)
+                        ) && " · some categories excluded"}
+                      </div>
+                    )}
                   </div>
                 ) : (
                   <p className="text-[13px] text-muted-foreground">
@@ -126,11 +138,6 @@ export function ThisMonth({
           }}
         </QueryState>
       </section>
-      <NeedsAttention
-        connections={connections}
-        currency={currency}
-        budget={query.data}
-      />
     </>
   )
 }

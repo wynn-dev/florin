@@ -41,48 +41,54 @@ export function NetWorth({
           const trend = !report.missingRates && first !== last
           const parts = composition(report.accounts, accounts)
           return (
-            <Link
-              to="/reports/$report"
-              params={{ report: "net-worth" }}
-              className="group block min-h-11 space-y-3"
-            >
-              <div className="flex items-center justify-between gap-3">
-                <div className="min-w-0">
-                  <Money
-                    cents={last.netWorth}
-                    currency={currency}
-                    className="text-figure decoration-dotted underline-offset-4 group-hover:underline group-focus-visible:underline"
-                  />
+            <>
+              <Link
+                to="/reports/$report"
+                params={{ report: "net-worth" }}
+                className="group block min-h-11 space-y-3"
+              >
+                <div className="flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <Money
+                      cents={last.netWorth}
+                      currency={currency}
+                      className="text-figure decoration-dotted underline-offset-4 group-hover:underline group-focus-visible:underline"
+                    />
+                    {trend && (
+                      <p className="mt-1 text-[13px] text-muted-foreground">
+                        {formatMoney(last.netWorth - first.netWorth, currency, {
+                          signed: true,
+                        })}{" "}
+                        since {formatDate(first.date)}
+                      </p>
+                    )}
+                  </div>
                   {trend && (
-                    <p className="mt-1 text-[13px] text-muted-foreground">
-                      {formatMoney(last.netWorth - first.netWorth, currency, {
-                        signed: true,
-                      })}{" "}
-                      since {formatDate(first.date)}
-                    </p>
+                    <Trend values={report.points.map((p) => p.netWorth)} />
                   )}
                 </div>
-                {trend && (
-                  <Trend values={report.points.map((p) => p.netWorth)} />
-                )}
-              </div>
+              </Link>
               {report.leftOut.length > 0 ? (
                 <p className="text-warning">
                   Missing rates: excludes {report.leftOut.join(", ")}
                 </p>
               ) : (
-                <dl className="flex flex-wrap justify-between gap-2 text-[13px]">
+                <Link
+                  to="/accounts"
+                  className="drill flex min-h-11 flex-wrap items-center gap-x-2 text-[13px] md:min-h-9"
+                >
                   {parts.map(({ label, value }) => (
-                    <div key={label}>
-                      <dt className="text-muted-foreground">{label}</dt>
-                      <dd>
-                        <Money cents={value} currency={currency} />
-                      </dd>
-                    </div>
+                    <span
+                      key={label}
+                      title={`${label} ${formatMoney(value, currency)}`}
+                    >
+                      <span className="text-muted-foreground">{label}</span>{" "}
+                      <Money cents={value} currency={currency} compact />
+                    </span>
                   ))}
-                </dl>
+                </Link>
               )}
-            </Link>
+            </>
           )
         }}
       </QueryState>

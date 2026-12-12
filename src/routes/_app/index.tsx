@@ -1,9 +1,9 @@
-import { useQuery } from "@tanstack/react-query"
+import { keepPreviousData, useQuery } from "@tanstack/react-query"
 import { Link, createFileRoute } from "@tanstack/react-router"
-import { ArrowRightIcon } from "lucide-react"
+import { useState } from "react"
 import { ConnectBankDialog } from "@/components/connections/enable-banking/connect-bank-dialog"
 import { live } from "@/components/overview/live"
-import { syncSummary, useConnections } from "@/components/sync-status"
+import { period, dateline } from "@/components/overview/month-review"
 import { NetWorth } from "@/components/overview/net-worth"
 import { SpendingThisMonth } from "@/components/overview/spending-this-month"
 import { ThisMonth } from "@/components/overview/this-month"
@@ -39,13 +39,26 @@ function Overview() {
     enabled: !!accounts.data?.length,
   })
   const month = daily.data?.current.month ?? currentMonth()
-  const connections = useConnections()
-  const sync = syncSummary(connections)
+  const { through } = Route.useSearch()
+  const [scrub, setScrub] = useState<{ month: string; day: number } | null>(
+    null
+  )
+  const preview = scrub?.month === month ? scrub.day : null
+  const range = daily.data ? period(daily.data, through) : undefined
+  const report = useQuery({
+    ...queries.spending(range),
+    ...live,
+    enabled: !!range && !!accounts.data?.length,
+    placeholderData: keepPreviousData,
+  })
+  const day = preview ?? Number(range?.to.slice(8))
   const header = {
     title: formatMonth(month).replace(/\s*\d{4}$/, ""),
-    dateline: sync?.tone === "ok" ? sync.text : undefined,
+    dateline:
+      daily.data && accounts.data?.length
+        ? dateline(daily.data, day, report.data?.dataFrom)
+        : undefined,
   }
-  const { through } = Route.useSearch()
   const navigate = Route.useNavigate()
   const renewals = (
     <div className="border-rule [&_h2]:text-title border-t pt-5 [&_a.flex]:min-h-11 [&_a.flex]:items-center md:[&_a.flex]:min-h-10">
@@ -53,17 +66,7 @@ function Overview() {
     </div>
   )
   return (
-    <Page
-      {...header}
-      actions={
-        <Link
-          to="/activity"
-          className="inline-flex min-h-11 items-center gap-1 text-[13px] text-muted-foreground hover:text-foreground md:min-h-9"
-        >
-          Activity <ArrowRightIcon className="size-3.5" />
-        </Link>
-      }
-    >
+    <Page {...header}>
       <QueryState
         query={accounts}
         skeleton={<SkeletonChart />}
@@ -105,7 +108,14 @@ function Overview() {
                         key={data.current.month}
                         data={data}
                         currency={currency}
-                        through={through}
+                        day={day}
+                        preview={preview}
+                        setPreview={(value) =>
+                          setScrub(
+                            value === null ? null : { month, day: value }
+                          )
+                        }
+                        report={report}
                         onChange={(date) =>
                           void navigate({
                             search: { through: date },
@@ -120,7 +130,7 @@ function Overview() {
                     <ThisMonth
                       currency={currency}
                       month={month}
-                      connections={connections}
+                      elapsed={daily.data?.current.days.length}
                     />
                     {renewals}
                     <NetWorth currency={currency} accounts={all} />

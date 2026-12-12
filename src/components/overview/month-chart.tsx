@@ -50,7 +50,7 @@ export function MonthChart({
   return (
     <div
       className={cn(
-        "relative mt-8 mr-3 mb-10 h-36 text-xs text-muted-foreground tabular-nums select-none has-focus-visible:outline-2 has-focus-visible:outline-offset-8 has-focus-visible:outline-ring sm:h-48",
+        "relative mt-8 mr-3 mb-10 h-36 text-[11px] text-muted-foreground tabular-nums select-none has-focus-visible:outline-2 has-focus-visible:outline-offset-8 has-focus-visible:outline-ring sm:h-48",
         distinct ? "ml-[4.5rem]" : "ml-3"
       )}
     >
@@ -107,7 +107,7 @@ export function MonthChart({
       ))}
       <div
         aria-hidden
-        className="absolute -inset-y-2 border-l border-chart-ink/50"
+        className="absolute -inset-y-2 border-l border-foreground/30"
         style={{ left: `${x(index)}%` }}
       />
       {prior !== undefined && (
