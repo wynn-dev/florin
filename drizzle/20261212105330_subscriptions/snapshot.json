@@ -835,6 +835,16 @@
       "entityType": "columns"
     },
     {
+      "table": "subscriptions",
+      "name": "settled_through",
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
       "table": "transactions",
       "name": "id",
       "type": "integer",

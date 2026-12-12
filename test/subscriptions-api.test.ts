@@ -396,7 +396,7 @@ describe("merging payees", () => {
 describe("a first renewal the person picks", () => {
   useTempHome()
 
-  test("isn't taken as paid by a charge before it", () => {
+  test("isn't paid by a charge already in, but is by a later early one", () => {
     vi.setSystemTime(new Date("2026-01-03T12:00:00Z"))
     const add = history()
     add("Music", -999, ["2025-11-03", "2025-12-03", "2026-01-03"])
@@ -412,28 +412,59 @@ describe("a first renewal the person picks", () => {
     expect(data.getSubscriptions().subscriptions[0].nextRenewal).toBe(
       "2026-01-04"
     )
-    // Its next cycle, paid a day early, is paid.
+    // Moved on Feb 1 from the 3rd to the 4th, then paid on the 3rd.
+    vi.setSystemTime(new Date("2026-02-01T12:00:00Z"))
+    data.updateSubscription("person", music.id, { anchor: "2026-02-04" })
     vi.setSystemTime(new Date("2026-02-03T12:00:00Z"))
     add("Music", -999, ["2026-02-03"])
-    expect(data.getSubscriptions().subscriptions[0].nextRenewal).toBe(
-      "2026-03-04"
-    )
+    for (const day of ["2026-02-03", "2026-02-04"]) {
+      vi.setSystemTime(new Date(`${day}T12:00:00Z`))
+      expect(data.getSubscriptions().subscriptions[0].nextRenewal).toBe(
+        "2026-03-04"
+      )
+    }
   })
 })
+
+describe("relabelling a plan's currency", () => {
+  useTempHome()
+
+  test("keeps the cycle its charge just paid", () => {
+    vi.setSystemTime(new Date("2026-01-29T12:00:00Z"))
+    const add = history()
+    add("Music", -999, ["2025-11-30", "2025-12-31", "2026-01-29"])
+    add("Paper", -500, ["2025-11-29", "2025-12-29", "2026-01-29"])
+    for (const tracked of [track(), track()])
+      data.updateSubscription("person", tracked.id, { currency: "USD" })
+    expect(
+      data.getSubscriptions().subscriptions.map((s) => [s.name, s.nextRenewal])
+    ).toEqual([
+      ["Music", "2026-02-28"],
+      ["Paper", "2026-02-28"],
+    ])
+  })
+})
+
+function imported(rows: { payee: string; amount: number }[], dates: string[]) {
+  const card = data.createAccount("person", { name: "Card", type: "credit" })
+  data.importTransactions(
+    "import",
+    card.id,
+    dates.flatMap((date) => rows.map((row) => ({ date, ...row })))
+  )
+}
 
 describe("a rule that moves all of a payee's charges", () => {
   useTempHome()
 
   test("carries its reviews to the one payee they move to", () => {
     vi.setSystemTime(new Date("2026-01-03T12:00:00Z"))
-    const card = data.createAccount("person", { name: "Card", type: "credit" })
-    data.importTransactions(
-      "import",
-      card.id,
-      ["2025-11-03", "2025-12-03", "2026-01-03"].flatMap((date) => [
-        { date, payee: "Music AB", amount: -999 },
-        { date, payee: "Rent Ltd", amount: -100000 },
-      ])
+    imported(
+      [
+        { payee: "Music AB", amount: -999 },
+        { payee: "Rent Ltd", amount: -100000 },
+      ],
+      ["2025-11-03", "2025-12-03", "2026-01-03"]
     )
     const music = track()
     data.dismissSubscription(
@@ -450,5 +481,86 @@ describe("a rule that moves all of a payee's charges", () => {
     expect(result.subscriptions).toMatchObject([
       { id: music.id, source: "suggested", charges: music.charges },
     ])
+  })
+})
+
+describe("a rule moving charges off payees with default categories", () => {
+  useTempHome()
+
+  test("carries their reviews too", () => {
+    vi.setSystemTime(new Date("2026-01-03T12:00:00Z"))
+    imported(
+      [
+        { payee: "Music AB", amount: -999 },
+        { payee: "Rent Ltd", amount: -100000 },
+      ],
+      ["2025-11-03", "2025-12-03", "2026-01-03"]
+    )
+    const category = data.listCategoryGroups().find((g) => !g.isIncome)!
+      .categories[0]
+    for (const payee of data.listPayees().items)
+      data.setPayeeCategory("person", payee.id, category.id)
+    const music = track()
+    data.dismissSubscription(
+      "person",
+      data.getSubscriptions().suggestions[0].key
+    )
+    data.saveRules("person", [
+      { pattern: "music", payee: "Music" },
+      { pattern: "rent", payee: "Rent" },
+    ])
+    expect(data.applyRules("person", {}).payeesRemoved).toBe(0)
+    const result = data.getSubscriptions()
+    expect(result.suggestions).toEqual([])
+    expect(result.subscriptions).toMatchObject([
+      { id: music.id, source: "suggested", charges: music.charges },
+    ])
+  })
+})
+
+describe("a rule naming a payee in another case", () => {
+  useTempHome()
+
+  test("carries the review to the payee the charges land on", () => {
+    vi.setSystemTime(new Date("2026-01-03T12:00:00Z"))
+    data.createPayee("person", "Öresund")
+    imported(
+      [{ payee: "Bridge AB", amount: -2500 }],
+      ["2025-11-03", "2025-12-03", "2026-01-03"]
+    )
+    const bridge = track()
+    data.saveRules("person", [{ pattern: "bridge", payee: "öresund" }])
+    data.applyRules("person", {})
+    const result = data.getSubscriptions()
+    expect(result.suggestions).toEqual([])
+    expect(result.subscriptions).toMatchObject([
+      { id: bridge.id, source: "suggested", charges: bridge.charges },
+    ])
+  })
+})
+
+describe("a rule combining two tracked payees", () => {
+  useTempHome()
+
+  test("leaves the outgoing plan's paid cycle paid", () => {
+    vi.setSystemTime(new Date("2026-01-29T12:00:00Z"))
+    imported(
+      [
+        { payee: "Music AB", amount: -999 },
+        { payee: "Music", amount: -1299 },
+      ],
+      ["2025-11-30", "2025-12-31", "2026-01-29"]
+    )
+    const [a, b] = [track(), track()]
+    data.saveRules("person", [{ pattern: "music ab", payee: "Music" }])
+    data.applyRules("person", {})
+    const result = data.getSubscriptions().subscriptions
+    expect(result.map((s) => [s.id, s.nextRenewal]).sort()).toEqual(
+      [
+        [a.id, "2026-02-28"],
+        [b.id, "2026-02-28"],
+      ].sort()
+    )
+    expect(result.filter((s) => s.source === "manual")).toHaveLength(1)
   })
 })
