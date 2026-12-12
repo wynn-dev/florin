@@ -49,7 +49,7 @@ function Transactions() {
             <span className="hidden md:inline">Import CSV</span>
           </Button>
           <Button
-            className="max-md:size-9"
+            className="max-md:size-9 max-md:border-input max-md:bg-transparent max-md:p-0 max-md:text-foreground max-md:hover:bg-muted"
             aria-label="New transaction"
             onClick={() => setAdding(true)}
           >
