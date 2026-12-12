@@ -392,3 +392,63 @@ describe("merging payees", () => {
     expect(result.totals[0].monthly).toBe(999)
   })
 })
+
+describe("a first renewal the person picks", () => {
+  useTempHome()
+
+  test("isn't taken as paid by a charge before it", () => {
+    vi.setSystemTime(new Date("2026-01-03T12:00:00Z"))
+    const add = history()
+    add("Music", -999, ["2025-11-03", "2025-12-03", "2026-01-03"])
+    const music = track()
+    expect(music.nextRenewal).toBe("2026-02-03")
+    expect(
+      data.updateSubscription("person", music.id, {
+        amount: 1499,
+        anchor: "2026-01-04",
+      }).nextRenewal
+    ).toBe("2026-01-04")
+    vi.setSystemTime(new Date("2026-01-04T12:00:00Z"))
+    expect(data.getSubscriptions().subscriptions[0].nextRenewal).toBe(
+      "2026-01-04"
+    )
+    // Its next cycle, paid a day early, is paid.
+    vi.setSystemTime(new Date("2026-02-03T12:00:00Z"))
+    add("Music", -999, ["2026-02-03"])
+    expect(data.getSubscriptions().subscriptions[0].nextRenewal).toBe(
+      "2026-03-04"
+    )
+  })
+})
+
+describe("a rule that moves all of a payee's charges", () => {
+  useTempHome()
+
+  test("carries its reviews to the one payee they move to", () => {
+    vi.setSystemTime(new Date("2026-01-03T12:00:00Z"))
+    const card = data.createAccount("person", { name: "Card", type: "credit" })
+    data.importTransactions(
+      "import",
+      card.id,
+      ["2025-11-03", "2025-12-03", "2026-01-03"].flatMap((date) => [
+        { date, payee: "Music AB", amount: -999 },
+        { date, payee: "Rent Ltd", amount: -100000 },
+      ])
+    )
+    const music = track()
+    data.dismissSubscription(
+      "person",
+      data.getSubscriptions().suggestions[0].key
+    )
+    data.saveRules("person", [
+      { pattern: "music", payee: "Music" },
+      { pattern: "rent", payee: "Rent" },
+    ])
+    expect(data.applyRules("person", {}).payeesRemoved).toBe(2)
+    const result = data.getSubscriptions()
+    expect(result.suggestions).toEqual([])
+    expect(result.subscriptions).toMatchObject([
+      { id: music.id, source: "suggested", charges: music.charges },
+    ])
+  })
+})

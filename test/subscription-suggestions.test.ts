@@ -54,7 +54,9 @@ test("returns evidence for each service, not duplicate rows or another renewal f
   ])
   const [a, b] = suggestions
   expect(a.key).not.toBe(b.key)
-  expect(nextRenewal(b.anchor, b.cadence, "2026-03-11")).toBe(b.nextRenewal)
+  // Anchored on a charge; the server skips the cycle one just paid.
+  expect(b.anchor <= b.charges[0].date).toBe(true)
+  expect(nextRenewal(b.anchor, b.cadence, "2026-03-12")).toBe(b.nextRenewal)
 })
 
 test("a reviewed key survives a new price, name and charge window", () => {

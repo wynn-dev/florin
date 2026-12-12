@@ -668,8 +668,10 @@ export function applyRules(
   const sample = new Map<number, RuleChange>()
   // Rows a rule makes transfers, with the account each goes to.
   const transfers: { id: number; date: string; accountId: number }[] = []
-  // Transactions moving off each payee, to find the payees a run empties.
+  // Transactions moving off each payee, to find the payees a run empties,
+  // and the names they move to.
   const leaving = new Map<number, number>()
+  const movingTo = new Map<number, Set<string>>()
   for (const t of rows) {
     const bankName = t.importedPayee ? cleanPayee(t.importedPayee) : null
     // From the bank's own name, as on import, so the rules see the same
@@ -714,8 +716,13 @@ export function applyRules(
     if (payee === null && category === null) continue
     if (payee !== null) result.payeesSet++
     if (category !== null) result.categoriesSet++
-    if (payee !== null && t.payeeId !== null)
+    if (payee !== null && t.payeeId !== null) {
       leaving.set(t.payeeId, (leaving.get(t.payeeId) ?? 0) + 1)
+      movingTo.set(
+        t.payeeId,
+        (movingTo.get(t.payeeId) ?? new Set()).add(payee.toLowerCase())
+      )
+    }
     updates.push({
       id: t.id,
       ...(payee !== null ? { payeeName: payee } : {}),
@@ -796,9 +803,16 @@ export function applyRules(
     db().transaction((tx) => {
       patchTransactions(actor, updates)
       runTransfers(tx, false)
+      const after = tx.select().from(payees).all()
       for (const p of emptied) {
         tx.delete(payees).where(eq(payees.id, p.id)).run()
-        movePayeeReviews(tx, p.id, null)
+        // All its transactions went to one payee: like a merge, its
+        // subscription reviews follow them there.
+        const [only, ...more] = movingTo.get(p.id) ?? []
+        const into = more.length
+          ? undefined
+          : after.find((q) => q.name.toLowerCase() === only)
+        movePayeeReviews(tx, p.id, into?.id ?? null)
         logChange(tx, actor, {
           action: "delete",
           entity: "payee",

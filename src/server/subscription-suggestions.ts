@@ -87,11 +87,10 @@ export function suggestSubscriptions(
         continue
       const match = schedule(run, cadence)
       if (!match || match.next < today) continue
-      // A shorter next month must not reset the 31st to the 28th. Keep the
-      // observed anchor and today's evidence so the server can skip paid dates.
-      const clamped =
-        cadence !== "weekly" && match.next.slice(8) !== match.anchor.slice(8)
-      const anchor = clamped ? match.anchor : match.next
+      // Anchor on an observed charge: a shorter next month must not reset the
+      // 31st to the 28th, and the server can tell a cycle a charge paid from
+      // a first renewal the person picks later.
+      const anchor = match.anchor
       suggestions.set(key, {
         key,
         name: payeeName,

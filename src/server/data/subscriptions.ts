@@ -69,13 +69,16 @@ function project(
   const charges = match?.currency === row.currency ? match.charges : []
   // Don't forecast an occurrence again once a charge has paid it, even when
   // the bank posted it a day or two early. Keep rolling from the person's
-  // anchor, so a plan on the 31st stays there.
+  // anchor, so a plan on the 31st stays there. A first renewal the person
+  // picked after an earlier charge is theirs, not paid by it.
   let from = date
   const paid = charges[0]?.date
   if (paid && match?.cadence === row.cadence) {
     const slack = row.cadence === "weekly" ? 1 : 2
     const due = nextRenewal(row.anchor, row.cadence, shift(paid, -slack))
-    if (due <= shift(paid, slack) && due >= date) from = shift(due, 1)
+    const picked = due === row.anchor && row.anchor > paid
+    if (due <= shift(paid, slack) && due >= date && !picked)
+      from = shift(due, 1)
   }
   return {
     ...row,
