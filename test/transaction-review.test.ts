@@ -76,6 +76,7 @@ test("follow report and budget scopes without reclassifying refunds or transfers
     data.incomeExpenseReport(range).months[0].income
   )
   expect(-sum({ scope: "goal" })).toBe(data.goalSpending("2026-03"))
+  expect(sum({ scope: "budget" })).toBe(data.getBudgetMonth("2026-03").activity)
   expect(sum({ scope: "budget", categoryIds: [fund] })).toBe(-1200)
   expect(sum({ scope: "spending", categoryIds: [groceries] })).toBe(-3400)
   expect(

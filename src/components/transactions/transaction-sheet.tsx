@@ -262,7 +262,15 @@ function TransactionForm({
                   <FieldLabel htmlFor="t-account">Account</FieldLabel>
                   <Select
                     value={field.state.value?.toString() ?? ""}
-                    onValueChange={(v) => field.handleChange(Number(v))}
+                    onValueChange={(v) => {
+                      const next = Number(v)
+                      // Minor units belong to the old currency, not the new one.
+                      if (currency(next) !== currency(field.state.value)) {
+                        form.setFieldValue("amount", null)
+                        form.setFieldValue("received", "")
+                      }
+                      field.handleChange(next)
+                    }}
                   >
                     <SelectTrigger
                       id="t-account"
@@ -460,6 +468,7 @@ function TransactionForm({
                 <form.Field name="received">
                   {(field) => (
                     <ReceivedField
+                      key={from}
                       value={field.state.value}
                       onChange={field.handleChange}
                       amount={amount}

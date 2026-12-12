@@ -37,7 +37,10 @@ export function ledgerRows(
     if (!inRange(t.accountId)) return false
     if (!scope) return true
     if (!accounts.get(t.accountId)?.onBudget) return false
-    if (scope === "budget") return t.categoryId !== null
+    const category =
+      t.categoryId === null ? undefined : categories.get(t.categoryId)
+    // Budget activity sums expense groups only, including transfers to tracking.
+    if (scope === "budget") return category?.income === false
     // Reports exclude the opening category, not uncategorised payees that
     // happen to be named “Starting balance”.
     if (t.startingBalance && t.categoryId !== null) return false
@@ -46,8 +49,6 @@ export function ledgerRows(
         cash(t.accountId) && !(t.transferAccountId && cash(t.transferAccountId))
       )
     if (t.transferId !== null) return false
-    const category =
-      t.categoryId === null ? undefined : categories.get(t.categoryId)
     if (scope === "income") return category?.income
     return !category?.income && !(scope === "goal" && category?.outsideGoal)
   })
