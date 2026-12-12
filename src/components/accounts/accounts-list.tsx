@@ -126,7 +126,7 @@ function Positions({
   const closed = all.filter((a) => a.closed)
   const { value, missing } = position(open)
   return (
-    <div className="@container flex w-full max-w-6xl flex-col gap-7">
+    <div className="@container flex w-full flex-col gap-7">
       {open.length ? (
         <>
           <Figure

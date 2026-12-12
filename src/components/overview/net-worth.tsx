@@ -3,6 +3,7 @@ import { Link } from "@tanstack/react-router"
 import { ArrowRightIcon } from "lucide-react"
 import { live } from "./live"
 import { composition } from "./month-review"
+import { completeTotal } from "@/components/reports/comparison"
 import type { Account } from "@/shared/types"
 import { Money } from "@/components/money"
 import { QueryState, SkeletonFigure } from "@/components/states"
@@ -39,6 +40,9 @@ export function NetWorth({
           if (!last || !report.dataFrom)
             return <p className="text-muted-foreground">No valuations yet.</p>
           const trend = !report.missingRates && first !== last
+          // The same change Reports states: each account's from its opening
+          // balance on the first day, not from that day's closing point.
+          const change = completeTotal(report.accounts.map((a) => a.change))
           const parts = composition(report.accounts, accounts)
           return (
             <>
@@ -54,12 +58,10 @@ export function NetWorth({
                       currency={currency}
                       className="text-figure decoration-dotted underline-offset-4 group-hover:underline group-focus-visible:underline"
                     />
-                    {trend && (
+                    {trend && change !== null && (
                       <p className="mt-1 text-[13px] text-muted-foreground">
-                        {formatMoney(last.netWorth - first.netWorth, currency, {
-                          signed: true,
-                        })}{" "}
-                        since {formatDate(first.date)}
+                        {formatMoney(change, currency, { signed: true })} since{" "}
+                        {formatDate(report.from)}
                       </p>
                     )}
                   </div>

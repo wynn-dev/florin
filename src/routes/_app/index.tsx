@@ -74,7 +74,7 @@ function Overview() {
       >
         {(all) =>
           all.length === 0 ? (
-            <div className="mx-auto w-full max-w-xl space-y-10 py-12">
+            <div className="w-full max-w-xl space-y-10 py-12">
               <h2 className="text-headline">Add your first account</h2>
               <div className="flex flex-wrap gap-2">
                 <Button asChild>
@@ -97,7 +97,7 @@ function Overview() {
               error="Couldn’t load currency settings."
             >
               {({ currency }) => (
-                <div className="mx-auto grid w-full max-w-7xl gap-8 pt-3 lg:grid-cols-[minmax(0,2fr)_minmax(17rem,1fr)] xl:gap-12">
+                <div className="grid w-full gap-8 pt-3 lg:grid-cols-[minmax(0,2fr)_minmax(17rem,1fr)] xl:gap-12">
                   <QueryState
                     query={daily}
                     skeleton={<SkeletonChart height={360} />}
