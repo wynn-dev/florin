@@ -25,7 +25,7 @@ export const Route = createFileRoute("/api/transactions/")({
   server: {
     handlers: {
       /**
-       * Filters: scope, accountId, accountIds and categoryIds (comma-separated), categoryId,
+       * Filters: scope, transactionId, accountId, accountIds and categoryIds (comma-separated), categoryId,
        * payeeId, uncategorized=1, status, from, to, search, change (an
        * Activity entry's id), limit, offset.
        */
@@ -33,6 +33,7 @@ export const Route = createFileRoute("/api/transactions/")({
         respond(() => {
           const q = query(request)
           return listTransactions({
+            transactionId: optionalInt(q.transactionId),
             scope: q.scope as TransactionScope | undefined,
             accountIds: q.accountIds?.split(",").map(Number),
             accountId: optionalInt(q.accountId),
