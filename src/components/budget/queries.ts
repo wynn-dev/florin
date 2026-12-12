@@ -276,6 +276,8 @@ export function useCategoryEdit<T>(
         invalidateBudget(client),
         client.invalidateQueries({ queryKey: ["categories"] }),
         client.invalidateQueries({ queryKey: ["transactions"] }),
+        // Reports, and Home's breakdown with them, group spending by category.
+        client.invalidateQueries({ queryKey: ["reports"] }),
       ]),
   })
 }

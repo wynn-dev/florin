@@ -403,7 +403,16 @@ function TransactionForm({
                     <CategoryPicker
                       id="t-category"
                       value={field.state.value}
-                      onChange={field.handleChange}
+                      onChange={(next) => {
+                        // Received is in the destination's currency: a
+                        // different one needs its own amount, not the old one.
+                        const was = field.state.value
+                        const into = (c: typeof was) =>
+                          c?.type === "transfer" ? currency(c.accountId) : null
+                        if (into(next) !== into(was))
+                          form.setFieldValue("received", "")
+                        field.handleChange(next)
+                      }}
                       transfers={{ excludeAccountId: accountId ?? undefined }}
                     />
                   </Field>
@@ -468,7 +477,7 @@ function TransactionForm({
                 <form.Field name="received">
                   {(field) => (
                     <ReceivedField
-                      key={from}
+                      key={`${from}-${to}`}
                       value={field.state.value}
                       onChange={field.handleChange}
                       amount={amount}

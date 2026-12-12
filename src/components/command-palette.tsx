@@ -118,7 +118,6 @@ export function CommandPalette() {
   const matches = useQuery({
     ...queries.transactions({ search: term, limit: 8 }),
     enabled: open && term.length >= 2,
-    placeholderData: (previous) => previous,
   })
 
   const thisMonth = today().slice(0, 7)
@@ -136,14 +135,12 @@ export function CommandPalette() {
     runCommand(name)
   }
 
+  // A bank to renew would leave for the bank's site, and a connection with
+  // a fix needs the person: Sync now runs only what can simply run again,
+  // and isn't offered when nothing can.
+  const runnable = connections.filter((c) => c.action !== "renew" && !c.fix)
   async function syncAll() {
-    // A bank to renew would leave for the bank's site, and a connection with
-    // a fix needs the person: Sync now runs only what can simply run again.
-    const results = await Promise.allSettled(
-      connections
-        .filter((c) => c.action !== "renew" && !c.fix)
-        .map((c) => c.run())
-    )
+    const results = await Promise.allSettled(runnable.map((c) => c.run()))
     void queryClient.invalidateQueries({ queryKey: ["enable-banking"] })
     void queryClient.invalidateQueries({ queryKey: ["connections", "ibkr"] })
     void queryClient.invalidateQueries({
@@ -153,7 +150,13 @@ export function CommandPalette() {
     if (failed) toast.error((failed.reason as Error).message)
   }
 
-  const showMatches = term.length >= 2 && (matches.data?.items.length ?? 0) > 0
+  // Only entries for the text as it stands: while it's still settling, or the
+  // last search's rows stand in for the new one's, there are none to show.
+  const showMatches =
+    term.length >= 2 &&
+    term === search.trim() &&
+    !matches.isPlaceholderData &&
+    (matches.data?.items.length ?? 0) > 0
 
   // Entries arrive after the pages and actions have matched; when they do,
   // the newest is what Enter opens, as it would be had they come first.
@@ -363,7 +366,7 @@ export function CommandPalette() {
               >
                 Move budget
               </CommandItem>
-              {connections.length > 0 && (
+              {runnable.length > 0 && (
                 <CommandItem
                   onSelect={() => go(syncAll)}
                   keywords={["refresh", "bank"]}

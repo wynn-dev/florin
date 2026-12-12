@@ -234,13 +234,7 @@ function Accounts({ status }: { status: SnapTradeStatus }) {
               {account.name}
             </Link>
           }
-          detail={
-            running ? (
-              "Syncing…"
-            ) : (
-              <Synced at={account.lastSyncAt ?? status.lastSyncAt} />
-            )
-          }
+          detail={running ? "Syncing…" : <Synced at={account.lastSyncAt} />}
           value={
             account.value !== null ? (
               <Money cents={account.value} currency={account.currency} />

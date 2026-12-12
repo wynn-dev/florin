@@ -169,6 +169,8 @@ function Worth({
                   key={a.id}
                   to="/accounts/$id"
                   params={{ id: String(a.id) }}
+                  // The account's entries for the same dates as this change.
+                  search={{ register: { from, to: selected.date } }}
                 >
                   <span className="truncate underline decoration-border underline-offset-4">
                     {a.name}
