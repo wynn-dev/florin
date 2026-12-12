@@ -118,7 +118,8 @@ export function SegmentedBar({
               className="h-2 w-2 shrink-0 rounded-[2px]"
               style={{ background: CHART_SLOTS[part.slot] }}
             />
-            {part.label}
+            {part.label} · {formatPercent(part.share)} ·{" "}
+            {formatMoney(part.value, currency)}
           </span>
         ))}
       </div>

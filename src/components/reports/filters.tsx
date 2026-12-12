@@ -1,4 +1,3 @@
-import { useQuery } from "@tanstack/react-query"
 import { ChevronDownIcon } from "lucide-react"
 import { useState } from "react"
 import { RANGES } from "./search"
@@ -28,24 +27,23 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
-import { queries } from "@/lib/api"
+import { useIsMobile } from "@/hooks/use-mobile"
 import { addMonths, currentMonth, formatDate, today } from "@/lib/format"
 
 /** The one filter row the four reports share: range, then accounts. */
 export function ReportFilters({
   search,
   onChange,
-  onBudgetOnly,
+  accounts,
 }: {
   search: ReportSearch
   onChange: (next: Partial<ReportSearch>) => void
-  /** The report covers on-budget accounts only, so only those are offered. */
-  onBudgetOnly: boolean
+  accounts: Account[]
 }) {
   const [customOpen, setCustomOpen] = useState(false)
   const range = search.range ?? "12m"
   return (
-    <div className="flex flex-wrap items-center gap-2">
+    <div className="flex w-full min-w-0 flex-wrap items-center gap-2 sm:w-auto">
       <Select
         value={range}
         onValueChange={(value: RangeId) => {
@@ -55,7 +53,11 @@ export function ReportFilters({
           } else onChange({ range: value, from: undefined, to: undefined })
         }}
       >
-        <SelectTrigger className="min-w-40" aria-label="Range">
+        <SelectTrigger
+          size="sm"
+          className="min-h-11 min-w-0 flex-1 border-transparent bg-transparent text-[13px] hover:bg-muted sm:min-h-0 sm:flex-auto dark:bg-transparent dark:hover:bg-muted"
+          aria-label="Range"
+        >
           <SelectValue />
         </SelectTrigger>
         <SelectContent>
@@ -79,10 +81,8 @@ export function ReportFilters({
       )}
       <AccountsFilter
         selected={search.accounts ?? []}
-        onBudgetOnly={onBudgetOnly}
-        onChange={(accounts) =>
-          onChange({ accounts: accounts.length ? accounts : undefined })
-        }
+        accounts={accounts}
+        onChange={(ids) => onChange({ accounts: ids.length ? ids : undefined })}
       />
     </div>
   )
@@ -101,6 +101,7 @@ function CustomRange({
   to?: string
   onChange: (from: string, to: string) => void
 }) {
+  const mobile = useIsMobile()
   const asDate = (iso?: string) =>
     iso ? new Date(`${iso}T00:00:00`) : undefined
   const iso = (date: Date) =>
@@ -111,7 +112,11 @@ function CustomRange({
   return (
     <Popover open={open} onOpenChange={onOpenChange}>
       <PopoverTrigger asChild>
-        <Button variant="outline" className="font-normal tabular-nums">
+        <Button
+          variant="ghost"
+          size="sm"
+          className="order-last min-h-11 w-full font-normal tabular-nums sm:order-none sm:min-h-0 sm:w-auto"
+        >
           {from && to
             ? `${formatDate(from)} – ${formatDate(to)}`
             : "Pick dates"}
@@ -121,7 +126,7 @@ function CustomRange({
       <PopoverContent className="w-auto p-0" align="start">
         <Calendar
           mode="range"
-          numberOfMonths={2}
+          numberOfMonths={mobile ? 1 : 2}
           defaultMonth={
             draft?.from ?? asDate(`${addMonths(currentMonth(), -1)}-01`)
           }
@@ -142,20 +147,19 @@ function CustomRange({
 
 function AccountsFilter({
   selected,
-  onBudgetOnly,
+  accounts,
   onChange,
 }: {
   selected: number[]
-  onBudgetOnly: boolean
+  accounts: Account[]
   onChange: (ids: number[]) => void
 }) {
-  const accounts = useQuery(queries.accounts()).data ?? []
-  const offered = accounts.filter(
-    (a) =>
-      (!a.closed || selected.includes(a.id)) && (!onBudgetOnly || a.onBudget)
-  )
+  const offered = accounts.filter((a) => !a.closed || selected.includes(a.id))
   const picked = offered.filter((a) => selected.includes(a.id))
-  const label = labelFor(picked)
+  const label =
+    picked.length === selected.length
+      ? labelFor(picked)
+      : `${selected.length} selected`
   const toggle = (account: Account) =>
     onChange(
       selected.includes(account.id)
@@ -165,7 +169,11 @@ function AccountsFilter({
   return (
     <Popover>
       <PopoverTrigger asChild>
-        <Button variant="outline" className="max-w-64 font-normal">
+        <Button
+          variant="ghost"
+          size="sm"
+          className="min-h-11 min-w-0 flex-1 font-normal sm:min-h-0 sm:max-w-52 sm:flex-auto"
+        >
           <span className="truncate">{label}</span>
           <ChevronDownIcon className="text-muted-foreground" />
         </Button>
@@ -177,7 +185,7 @@ function AccountsFilter({
             <CommandEmpty>No account matches.</CommandEmpty>
             <CommandGroup>
               <CommandItem
-                data-checked={picked.length === 0}
+                data-checked={selected.length === 0}
                 onSelect={() => onChange([])}
               >
                 All accounts
