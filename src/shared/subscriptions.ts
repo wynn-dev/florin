@@ -43,10 +43,12 @@ export type SubscriptionTotal = {
 
 export type Subscriptions = {
   today: string
-  /** Budget currency. The estimate is absent if any rate is missing or no FX is needed. */
+  /** Budget currency. */
   currency: string
-  converted: { monthly: number; yearly: number; approximate: true } | null
   subscriptions: Subscription[]
   suggestions: SubscriptionSuggestion[]
-  totals: SubscriptionTotal[]
+  totals: (SubscriptionTotal & {
+    /** In the budget currency at today's rate; null if a rate is missing. */
+    converted: { monthly: number; yearly: number } | null
+  })[]
 }
