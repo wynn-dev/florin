@@ -83,19 +83,23 @@ export function BudgetTable({
           over ? c.available < 0 : hidden || !c.hidden || c.id === selectedId
         )
         if (over && !categories.length) return null
+        const addCategory = () => {
+          setAddingTo(group.id)
+          if (!open) toggle(group.id)
+        }
         return (
-          <div key={group.id} role="rowgroup">
+          <div key={group.id} role="rowgroup" className="not-first:pt-3">
             <div
               role="row"
               className={cn(
                 COLUMNS,
-                "group/row min-h-12 border-b border-rule font-semibold @lg:min-h-10"
+                "group/row min-h-12 border-b border-rule @lg:min-h-10"
               )}
             >
               <span
                 role="rowheader"
                 className={cn(
-                  "flex min-w-0 items-center",
+                  "flex min-w-0 items-center font-semibold",
                   over ? "col-span-full" : "@max-lg:col-span-2"
                 )}
               >
@@ -105,7 +109,7 @@ export function BudgetTable({
                   onClick={() => toggle(group.id)}
                   aria-expanded={open}
                   aria-label={`${open ? "Collapse" : "Expand"} ${group.name}`}
-                  className="-ml-1 flex h-10 w-6 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 disabled:hidden"
+                  className="-ml-1 flex h-10 w-6 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 disabled:hidden @lg:h-9"
                 >
                   <ChevronDownIcon
                     className={cn(
@@ -140,16 +144,14 @@ export function BudgetTable({
                       variant="ghost"
                       size="icon-sm"
                       aria-label={`Add a category to ${group.name}`}
-                      onClick={() => {
-                        setAddingTo(group.id)
-                        if (!open) toggle(group.id)
-                      }}
-                      className="ml-1 size-8 text-muted-foreground"
+                      onClick={addCategory}
+                      className="ml-1 hidden size-8 text-muted-foreground opacity-0 group-[:hover]/row:opacity-100 focus-visible:opacity-100 @lg:inline-flex pointer-coarse:hidden"
                     >
                       <PlusIcon />
                     </Button>
                     <GroupMenu
                       group={group}
+                      onAdd={addCategory}
                       onRename={() => setRenaming(`g${group.id}`)}
                       onDelete={() => void del.start({ kind: "group", group })}
                     />

@@ -103,7 +103,7 @@ export function useCategoryActions() {
 }
 
 const menuButton =
-  "size-8 text-muted-foreground @lg:opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 aria-expanded:opacity-100 pointer-coarse:opacity-100"
+  "size-8 text-muted-foreground @lg:opacity-0 group-[:hover]/row:opacity-100 focus-visible:opacity-100 aria-expanded:opacity-100 pointer-coarse:opacity-100"
 
 /** A category row's ⋯: Rename, Move to group…, Hide, Counts toward goal (with a goal set), Delete. */
 export function CategoryMenu({
@@ -187,13 +187,15 @@ export function CategoryMenu({
   )
 }
 
-/** A group row's ⋯: Rename, Delete. */
+/** A group row's ⋯: Add category, Rename, Delete. */
 export function GroupMenu({
   group,
+  onAdd,
   onRename,
   onDelete,
 }: {
   group: BudgetGroup
+  onAdd: () => void
   onRename: () => void
   onDelete: () => void
 }) {
@@ -216,6 +218,9 @@ export function GroupMenu({
         className="w-44"
         onCloseAutoFocus={after.onCloseAutoFocus}
       >
+        <DropdownMenuItem onSelect={after.later(onAdd)}>
+          Add category
+        </DropdownMenuItem>
         <DropdownMenuItem onSelect={after.later(onRename)}>
           Rename
         </DropdownMenuItem>

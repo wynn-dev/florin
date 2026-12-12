@@ -7,7 +7,12 @@ import { BudgetEditor } from "./budget-editor"
 import { MoveBudget } from "./move-money-dialog"
 import type { BudgetMonth, MonthGoal } from "@/shared/types"
 import { cn } from "@/lib/utils"
-import { formatAmountInput, parseAmount } from "@/lib/format"
+import {
+  addMonths,
+  formatMonth,
+  formatAmountInput,
+  parseAmount,
+} from "@/lib/format"
 import { Button } from "@/components/ui/button"
 import { PlanInput } from "@/components/amount-input"
 import { Figure, Meter } from "@/components/page"
@@ -120,6 +125,11 @@ export function MonthSummary({
               key={label}
               align="end"
               label={label}
+              className={
+                label === "Left"
+                  ? "[&_.text-figure]:font-semibold"
+                  : "text-muted-foreground"
+              }
               value={
                 label === "Net used" && ids.length ? (
                   <Link
@@ -147,7 +157,10 @@ export function MonthSummary({
             <PopoverTrigger className="flex min-h-7 items-center gap-1 hover:text-foreground">
               How it adds up <ChevronDownIcon className="size-3.5" />
             </PopoverTrigger>
-            <PopoverContent align="end" className="p-4 text-sm">
+            <PopoverContent
+              align="end"
+              className="max-h-(--radix-popover-content-available-height) w-[min(22rem,calc(100vw-2rem))] overflow-auto p-4 text-sm"
+            >
               <p>
                 Left = positive carryover + this month’s plan − net used,
                 including hidden categories.
@@ -160,6 +173,16 @@ export function MonthSummary({
                 Shortfalls reduce next month’s unallocated budget instead of
                 carrying over.
               </p>
+              {goal && (
+                <p>
+                  Goal spending includes uncategorized entries, not transfers or
+                  excluded categories. The plan in goal is {money(goal.planned)}
+                  {goal.planned > goal.amount && (
+                    <> ({money(goal.planned - goal.amount)} above target)</>
+                  )}
+                  .
+                </p>
+              )}
             </PopoverContent>
           </Popover>
           {!goal && (
@@ -173,56 +196,44 @@ export function MonthSummary({
         </div>
       </div>
       {goal && (
-        <div className="flex flex-col gap-2 border-t border-rule pt-2 text-[13px] @sm:pt-3 @sm:text-sm @3xl:col-span-2">
-          <div className="flex flex-wrap items-center justify-between gap-x-4">
-            <span className="flex flex-wrap items-baseline gap-x-1.5">
-              <Link
-                to="/transactions"
-                search={entries(month.month)}
-                className="drill font-medium"
-              >
-                {money(Math.abs(goal.spent))}{" "}
-                {goal.spent < 0 ? "net credit" : "spent"}
-              </Link>
-              <button
-                type="button"
-                onClick={onGoal}
-                className="inline-flex min-h-8 items-center gap-1 text-muted-foreground hover:text-foreground"
-                title="Edit monthly goal"
-              >
-                {" "}
-                {goal.spent < 0 ? "·" : "of"} {money(goal.amount)} goal{" "}
-                <PencilIcon className="size-3" />
-              </button>
+        <div className="flex flex-col gap-1 pt-1 text-[13px] @sm:text-sm @3xl:col-span-2 @3xl:flex-row @3xl:items-center @3xl:gap-5">
+          <div className="flex flex-wrap items-center gap-x-1 @[21rem]:gap-x-1.5">
+            <button
+              type="button"
+              title="Edit monthly goal"
+              onClick={onGoal}
+              className="inline-flex min-h-9 items-center gap-1 font-medium hover:underline"
+            >
+              Goal {money(goal.amount)}{" "}
+              <PencilIcon className="hidden size-3 text-muted-foreground @[21rem]:block" />
+            </button>
+            <span aria-hidden className="text-muted-foreground">
+              ·
+            </span>
+            <Link
+              to="/transactions"
+              search={entries(month.month)}
+              className="drill"
+            >
+              {goal.spent < 0 ? "net credit" : "spent"}{" "}
+              {money(Math.abs(goal.spent))}
+            </Link>
+            <span aria-hidden className="text-muted-foreground">
+              ·
             </span>
             <span
-              className={cn(
-                "font-medium tabular-nums",
-                goal.left < 0 && "text-negative"
-              )}
+              className={cn("font-medium", goal.left < 0 && "text-negative")}
             >
               {money(Math.abs(goal.left))}{" "}
-              {goal.left < 0 ? "over goal" : "below goal"}
+              {goal.left < 0 ? "over goal" : "left"}
             </span>
           </div>
           <Meter
+            className="max-w-56 @3xl:w-44"
             value={Math.max(0, goal.spent)}
             max={goal.amount}
             label="Monthly goal used"
           />
-          <p
-            className={cn(
-              "text-[13px] text-muted-foreground @sm:block",
-              !expanded && "hidden"
-            )}
-          >
-            {money(goal.planned)} planned in goal
-            {goal.planned > goal.amount && (
-              <> ({money(goal.planned - goal.amount)} above target)</>
-            )}
-            . Spending includes uncategorized entries, not transfers or excluded
-            categories.
-          </p>
         </div>
       )}
       {!month.firstMonth && (
@@ -263,8 +274,8 @@ export function Shortfalls({
                 <>{money(shortage)} more needed to cover from unallocated.</>
               ) : (
                 <>
-                  {money(month.toBudget - month.overspent)} unallocated after
-                  cover.
+                  Uncovered, it comes out of{" "}
+                  {formatMonth(addMonths(month.month, 1))}.
                 </>
               )}
             </p>
