@@ -16,6 +16,7 @@ import { Route as SetupRouteImport } from './routes/setup'
 import { Route as AppIndexRouteImport } from './routes/_app/index'
 import { Route as AppActivityRouteImport } from './routes/_app/activity'
 import { Route as AppSettingsRouteImport } from './routes/_app/settings'
+import { Route as AppSubscriptionsRouteImport } from './routes/_app/subscriptions'
 import { Route as AppTransactionsRouteImport } from './routes/_app/transactions'
 import { Route as ApiAttentionRouteImport } from './routes/api/attention'
 import { Route as ApiHealthRouteImport } from './routes/api/health'
@@ -58,6 +59,9 @@ import { Route as ApiRulesApplyRouteImport } from './routes/api/rules/apply'
 import { Route as ApiRulesTestRouteImport } from './routes/api/rules/test'
 import { Route as ApiSetupIndexRouteImport } from './routes/api/setup/index'
 import { Route as ApiSetupCategoriesRouteImport } from './routes/api/setup/categories'
+import { Route as ApiSubscriptionsIndexRouteImport } from './routes/api/subscriptions/index'
+import { Route as ApiSubscriptionsIdRouteImport } from './routes/api/subscriptions/$id'
+import { Route as ApiSubscriptionsDismissRouteImport } from './routes/api/subscriptions/dismiss'
 import { Route as ApiTransactionsIndexRouteImport } from './routes/api/transactions/index'
 import { Route as ApiTransactionsIdRouteImport } from './routes/api/transactions/$id'
 import { Route as ApiTransactionsLinkRouteImport } from './routes/api/transactions/link'
@@ -126,6 +130,11 @@ const AppActivityRoute = AppActivityRouteImport.update({
 const AppSettingsRoute = AppSettingsRouteImport.update({
   id: '/settings',
   path: '/settings',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppSubscriptionsRoute = AppSubscriptionsRouteImport.update({
+  id: '/subscriptions',
+  path: '/subscriptions',
   getParentRoute: () => AppRoute,
 } as any)
 const AppTransactionsRoute = AppTransactionsRouteImport.update({
@@ -339,6 +348,21 @@ const ApiSetupCategoriesRoute = ApiSetupCategoriesRouteImport.update({
   path: '/api/setup/categories',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiSubscriptionsIndexRoute = ApiSubscriptionsIndexRouteImport.update({
+  id: '/api/subscriptions/',
+  path: '/api/subscriptions/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiSubscriptionsIdRoute = ApiSubscriptionsIdRouteImport.update({
+  id: '/api/subscriptions/$id',
+  path: '/api/subscriptions/$id',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiSubscriptionsDismissRoute = ApiSubscriptionsDismissRouteImport.update({
+  id: '/api/subscriptions/dismiss',
+  path: '/api/subscriptions/dismiss',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiTransactionsIndexRoute = ApiTransactionsIndexRouteImport.update({
   id: '/api/transactions/',
   path: '/api/transactions/',
@@ -540,6 +564,7 @@ export interface FileRoutesByFullPath {
   '/setup': typeof SetupRoute
   '/activity': typeof AppActivityRoute
   '/settings': typeof AppSettingsRoute
+  '/subscriptions': typeof AppSubscriptionsRoute
   '/transactions': typeof AppTransactionsRoute
   '/api/attention': typeof ApiAttentionRoute
   '/api/health': typeof ApiHealthRoute
@@ -570,6 +595,8 @@ export interface FileRoutesByFullPath {
   '/api/rules/apply': typeof ApiRulesApplyRoute
   '/api/rules/test': typeof ApiRulesTestRoute
   '/api/setup/categories': typeof ApiSetupCategoriesRoute
+  '/api/subscriptions/$id': typeof ApiSubscriptionsIdRoute
+  '/api/subscriptions/dismiss': typeof ApiSubscriptionsDismissRoute
   '/api/transactions/$id': typeof ApiTransactionsIdRoute
   '/api/transactions/link': typeof ApiTransactionsLinkRoute
   '/connect/enable-banking/callback': typeof ConnectEnableBankingCallbackRoute
@@ -585,6 +612,7 @@ export interface FileRoutesByFullPath {
   '/api/payees/': typeof ApiPayeesIndexRoute
   '/api/rules/': typeof ApiRulesIndexRoute
   '/api/setup/': typeof ApiSetupIndexRoute
+  '/api/subscriptions/': typeof ApiSubscriptionsIndexRoute
   '/api/transactions/': typeof ApiTransactionsIndexRoute
   '/api/accounts/$id/balances': typeof ApiAccountsIdBalancesRoute
   '/api/accounts/$id/holdings': typeof ApiAccountsIdHoldingsRoute
@@ -624,6 +652,7 @@ export interface FileRoutesByTo {
   '/setup': typeof SetupRoute
   '/activity': typeof AppActivityRoute
   '/settings': typeof AppSettingsRoute
+  '/subscriptions': typeof AppSubscriptionsRoute
   '/transactions': typeof AppTransactionsRoute
   '/api/attention': typeof ApiAttentionRoute
   '/api/health': typeof ApiHealthRoute
@@ -655,6 +684,8 @@ export interface FileRoutesByTo {
   '/api/rules/apply': typeof ApiRulesApplyRoute
   '/api/rules/test': typeof ApiRulesTestRoute
   '/api/setup/categories': typeof ApiSetupCategoriesRoute
+  '/api/subscriptions/$id': typeof ApiSubscriptionsIdRoute
+  '/api/subscriptions/dismiss': typeof ApiSubscriptionsDismissRoute
   '/api/transactions/$id': typeof ApiTransactionsIdRoute
   '/api/transactions/link': typeof ApiTransactionsLinkRoute
   '/connect/enable-banking/callback': typeof ConnectEnableBankingCallbackRoute
@@ -670,6 +701,7 @@ export interface FileRoutesByTo {
   '/api/payees': typeof ApiPayeesIndexRoute
   '/api/rules': typeof ApiRulesIndexRoute
   '/api/setup': typeof ApiSetupIndexRoute
+  '/api/subscriptions': typeof ApiSubscriptionsIndexRoute
   '/api/transactions': typeof ApiTransactionsIndexRoute
   '/api/accounts/$id/balances': typeof ApiAccountsIdBalancesRoute
   '/api/accounts/$id/holdings': typeof ApiAccountsIdHoldingsRoute
@@ -711,6 +743,7 @@ export interface FileRoutesById {
   '/setup': typeof SetupRoute
   '/_app/activity': typeof AppActivityRoute
   '/_app/settings': typeof AppSettingsRoute
+  '/_app/subscriptions': typeof AppSubscriptionsRoute
   '/_app/transactions': typeof AppTransactionsRoute
   '/api/attention': typeof ApiAttentionRoute
   '/api/health': typeof ApiHealthRoute
@@ -742,6 +775,8 @@ export interface FileRoutesById {
   '/api/rules/apply': typeof ApiRulesApplyRoute
   '/api/rules/test': typeof ApiRulesTestRoute
   '/api/setup/categories': typeof ApiSetupCategoriesRoute
+  '/api/subscriptions/$id': typeof ApiSubscriptionsIdRoute
+  '/api/subscriptions/dismiss': typeof ApiSubscriptionsDismissRoute
   '/api/transactions/$id': typeof ApiTransactionsIdRoute
   '/api/transactions/link': typeof ApiTransactionsLinkRoute
   '/connect/enable-banking/callback': typeof ConnectEnableBankingCallbackRoute
@@ -757,6 +792,7 @@ export interface FileRoutesById {
   '/api/payees/': typeof ApiPayeesIndexRoute
   '/api/rules/': typeof ApiRulesIndexRoute
   '/api/setup/': typeof ApiSetupIndexRoute
+  '/api/subscriptions/': typeof ApiSubscriptionsIndexRoute
   '/api/transactions/': typeof ApiTransactionsIndexRoute
   '/api/accounts/$id/balances': typeof ApiAccountsIdBalancesRoute
   '/api/accounts/$id/holdings': typeof ApiAccountsIdHoldingsRoute
@@ -799,6 +835,7 @@ export interface FileRouteTypes {
     | '/setup'
     | '/activity'
     | '/settings'
+    | '/subscriptions'
     | '/transactions'
     | '/api/attention'
     | '/api/health'
@@ -829,6 +866,8 @@ export interface FileRouteTypes {
     | '/api/rules/apply'
     | '/api/rules/test'
     | '/api/setup/categories'
+    | '/api/subscriptions/$id'
+    | '/api/subscriptions/dismiss'
     | '/api/transactions/$id'
     | '/api/transactions/link'
     | '/connect/enable-banking/callback'
@@ -844,6 +883,7 @@ export interface FileRouteTypes {
     | '/api/payees/'
     | '/api/rules/'
     | '/api/setup/'
+    | '/api/subscriptions/'
     | '/api/transactions/'
     | '/api/accounts/$id/balances'
     | '/api/accounts/$id/holdings'
@@ -883,6 +923,7 @@ export interface FileRouteTypes {
     | '/setup'
     | '/activity'
     | '/settings'
+    | '/subscriptions'
     | '/transactions'
     | '/api/attention'
     | '/api/health'
@@ -914,6 +955,8 @@ export interface FileRouteTypes {
     | '/api/rules/apply'
     | '/api/rules/test'
     | '/api/setup/categories'
+    | '/api/subscriptions/$id'
+    | '/api/subscriptions/dismiss'
     | '/api/transactions/$id'
     | '/api/transactions/link'
     | '/connect/enable-banking/callback'
@@ -929,6 +972,7 @@ export interface FileRouteTypes {
     | '/api/payees'
     | '/api/rules'
     | '/api/setup'
+    | '/api/subscriptions'
     | '/api/transactions'
     | '/api/accounts/$id/balances'
     | '/api/accounts/$id/holdings'
@@ -969,6 +1013,7 @@ export interface FileRouteTypes {
     | '/setup'
     | '/_app/activity'
     | '/_app/settings'
+    | '/_app/subscriptions'
     | '/_app/transactions'
     | '/api/attention'
     | '/api/health'
@@ -1000,6 +1045,8 @@ export interface FileRouteTypes {
     | '/api/rules/apply'
     | '/api/rules/test'
     | '/api/setup/categories'
+    | '/api/subscriptions/$id'
+    | '/api/subscriptions/dismiss'
     | '/api/transactions/$id'
     | '/api/transactions/link'
     | '/connect/enable-banking/callback'
@@ -1015,6 +1062,7 @@ export interface FileRouteTypes {
     | '/api/payees/'
     | '/api/rules/'
     | '/api/setup/'
+    | '/api/subscriptions/'
     | '/api/transactions/'
     | '/api/accounts/$id/balances'
     | '/api/accounts/$id/holdings'
@@ -1080,6 +1128,8 @@ export interface RootRouteChildren {
   ApiRulesApplyRoute: typeof ApiRulesApplyRoute
   ApiRulesTestRoute: typeof ApiRulesTestRoute
   ApiSetupCategoriesRoute: typeof ApiSetupCategoriesRoute
+  ApiSubscriptionsIdRoute: typeof ApiSubscriptionsIdRoute
+  ApiSubscriptionsDismissRoute: typeof ApiSubscriptionsDismissRoute
   ApiTransactionsIdRoute: typeof ApiTransactionsIdRoute
   ApiTransactionsLinkRoute: typeof ApiTransactionsLinkRoute
   ConnectEnableBankingCallbackRoute: typeof ConnectEnableBankingCallbackRoute
@@ -1092,6 +1142,7 @@ export interface RootRouteChildren {
   ApiPayeesIndexRoute: typeof ApiPayeesIndexRoute
   ApiRulesIndexRoute: typeof ApiRulesIndexRoute
   ApiSetupIndexRoute: typeof ApiSetupIndexRoute
+  ApiSubscriptionsIndexRoute: typeof ApiSubscriptionsIndexRoute
   ApiTransactionsIndexRoute: typeof ApiTransactionsIndexRoute
   ApiAccountsIdBalancesRoute: typeof ApiAccountsIdBalancesRoute
   ApiAccountsIdHoldingsRoute: typeof ApiAccountsIdHoldingsRoute
@@ -1175,6 +1226,13 @@ declare module '@tanstack/react-router' {
       path: '/settings'
       fullPath: '/settings'
       preLoaderRoute: typeof AppSettingsRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/subscriptions': {
+      id: '/_app/subscriptions'
+      path: '/subscriptions'
+      fullPath: '/subscriptions'
+      preLoaderRoute: typeof AppSubscriptionsRouteImport
       parentRoute: typeof AppRoute
     }
     '/_app/transactions': {
@@ -1471,6 +1529,27 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiSetupCategoriesRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/subscriptions/': {
+      id: '/api/subscriptions/'
+      path: '/api/subscriptions'
+      fullPath: '/api/subscriptions/'
+      preLoaderRoute: typeof ApiSubscriptionsIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/subscriptions/$id': {
+      id: '/api/subscriptions/$id'
+      path: '/api/subscriptions/$id'
+      fullPath: '/api/subscriptions/$id'
+      preLoaderRoute: typeof ApiSubscriptionsIdRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/subscriptions/dismiss': {
+      id: '/api/subscriptions/dismiss'
+      path: '/api/subscriptions/dismiss'
+      fullPath: '/api/subscriptions/dismiss'
+      preLoaderRoute: typeof ApiSubscriptionsDismissRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/transactions/': {
       id: '/api/transactions/'
       path: '/api/transactions'
@@ -1722,6 +1801,7 @@ declare module '@tanstack/react-router' {
 interface AppRouteChildren {
   AppActivityRoute: typeof AppActivityRoute
   AppSettingsRoute: typeof AppSettingsRoute
+  AppSubscriptionsRoute: typeof AppSubscriptionsRoute
   AppTransactionsRoute: typeof AppTransactionsRoute
   AppIndexRoute: typeof AppIndexRoute
   AppAccountsIdRoute: typeof AppAccountsIdRoute
@@ -1735,6 +1815,7 @@ interface AppRouteChildren {
 const AppRouteChildren: AppRouteChildren = {
   AppActivityRoute: AppActivityRoute,
   AppSettingsRoute: AppSettingsRoute,
+  AppSubscriptionsRoute: AppSubscriptionsRoute,
   AppTransactionsRoute: AppTransactionsRoute,
   AppIndexRoute: AppIndexRoute,
   AppAccountsIdRoute: AppAccountsIdRoute,
@@ -1778,6 +1859,8 @@ const rootRouteChildren: RootRouteChildren = {
   ApiRulesApplyRoute: ApiRulesApplyRoute,
   ApiRulesTestRoute: ApiRulesTestRoute,
   ApiSetupCategoriesRoute: ApiSetupCategoriesRoute,
+  ApiSubscriptionsIdRoute: ApiSubscriptionsIdRoute,
+  ApiSubscriptionsDismissRoute: ApiSubscriptionsDismissRoute,
   ApiTransactionsIdRoute: ApiTransactionsIdRoute,
   ApiTransactionsLinkRoute: ApiTransactionsLinkRoute,
   ConnectEnableBankingCallbackRoute: ConnectEnableBankingCallbackRoute,
@@ -1790,6 +1873,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiPayeesIndexRoute: ApiPayeesIndexRoute,
   ApiRulesIndexRoute: ApiRulesIndexRoute,
   ApiSetupIndexRoute: ApiSetupIndexRoute,
+  ApiSubscriptionsIndexRoute: ApiSubscriptionsIndexRoute,
   ApiTransactionsIndexRoute: ApiTransactionsIndexRoute,
   ApiAccountsIdBalancesRoute: ApiAccountsIdBalancesRoute,
   ApiAccountsIdHoldingsRoute: ApiAccountsIdHoldingsRoute,

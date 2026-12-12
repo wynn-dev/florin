@@ -5,7 +5,7 @@
 //   useCommand("new-transaction", () => setSheetOpen(true))
 import { useEffect, useRef } from "react"
 
-export type CommandName = "new-transaction" | "import-csv"
+export type CommandName = "new-transaction" | "import-csv" | "add-subscription"
 
 /** How long a command waits for its page to mount before it is dropped. */
 const WAIT_MS = 3_000

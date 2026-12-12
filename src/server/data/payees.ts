@@ -2,6 +2,11 @@ import { asc, eq, sql } from "drizzle-orm"
 import { db, schema } from "../db"
 import { logChange } from "./changes"
 import { getCategory } from "./categories"
+import {
+  keepNextRenewals,
+  movePayeeReviews,
+  nextRenewals,
+} from "./subscriptions"
 import { checkList, checkName, found, InvalidInput } from "./validate"
 import type { Database } from "../db"
 import type { Actor, Page, Payee } from "@/shared/types"
@@ -154,6 +159,7 @@ export function deletePayee(actor: Actor, id: number): void {
 export function deletePayees(actor: Actor, ids: number[]): void {
   const doomed = checkList(ids, "ids").map(getPayee)
   db().transaction((tx) => {
+    const before = nextRenewals(tx)
     for (const payee of doomed) {
       tx.delete(payees).where(eq(payees.id, payee.id)).run()
       logChange(tx, actor, {
@@ -163,6 +169,8 @@ export function deletePayees(actor: Actor, ids: number[]): void {
         summary: `Deleted payee ${payee.name}`,
       })
     }
+    movePayeeReviews(tx, new Map(doomed.map((p) => [p.id, null])))
+    keepNextRenewals(tx, before)
   })
 }
 
@@ -175,6 +183,7 @@ export function mergePayees(
   const into = getPayee(intoId)
   const merged = fromIds.filter((id) => id !== intoId).map(getPayee)
   db().transaction((tx) => {
+    const before = nextRenewals(tx)
     for (const { id } of merged) {
       tx.update(transactions)
         .set({ payeeId: intoId })
@@ -182,6 +191,8 @@ export function mergePayees(
         .run()
       tx.delete(payees).where(eq(payees.id, id)).run()
     }
+    movePayeeReviews(tx, new Map(merged.map((p) => [p.id, intoId])))
+    keepNextRenewals(tx, before)
     logChange(tx, actor, {
       action: "update",
       entity: "payee",

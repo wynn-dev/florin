@@ -11,6 +11,12 @@ import { getCategory } from "./categories"
 import { inBatch, logChange } from "./changes"
 import { convert } from "./fx"
 import { cleanPayee } from "./importing"
+import { payeeIdForName } from "./payees"
+import {
+  keepNextRenewals,
+  movePayeeReviews,
+  nextRenewals,
+} from "./subscriptions"
 import {
   eachItem,
   getTransaction,
@@ -667,8 +673,10 @@ export function applyRules(
   const sample = new Map<number, RuleChange>()
   // Rows a rule makes transfers, with the account each goes to.
   const transfers: { id: number; date: string; accountId: number }[] = []
-  // Transactions moving off each payee, to find the payees a run empties.
+  // Transactions moving off each payee, to find the payees a run empties,
+  // and the names they move to.
   const leaving = new Map<number, number>()
+  const movingTo = new Map<number, Set<string>>()
   for (const t of rows) {
     const bankName = t.importedPayee ? cleanPayee(t.importedPayee) : null
     // From the bank's own name, as on import, so the rules see the same
@@ -713,8 +721,10 @@ export function applyRules(
     if (payee === null && category === null) continue
     if (payee !== null) result.payeesSet++
     if (category !== null) result.categoriesSet++
-    if (payee !== null && t.payeeId !== null)
+    if (payee !== null && t.payeeId !== null) {
       leaving.set(t.payeeId, (leaving.get(t.payeeId) ?? 0) + 1)
+      movingTo.set(t.payeeId, (movingTo.get(t.payeeId) ?? new Set()).add(payee))
+    }
     updates.push({
       id: t.id,
       ...(payee !== null ? { payeeName: payee } : {}),
@@ -793,8 +803,23 @@ export function applyRules(
 
   const change = inBatch(() =>
     db().transaction((tx) => {
+      const before = nextRenewals(tx)
       patchTransactions(actor, updates)
       runTransfers(tx, false)
+      // A payee all of whose transactions went to one other payee: like a
+      // merge, its subscription reviews follow them there, whether or not it
+      // stays. Names resolve to payees just as the patch resolved them.
+      const doomed = new Set(emptied.map((p) => p.id))
+      const moves = new Map<number, number | null>()
+      for (const p of known) {
+        const names = movingTo.get(p.id)
+        if (!names || leaving.get(p.id) !== p.count) continue
+        const into = new Set([...names].map((n) => payeeIdForName(n, tx)))
+        const [only] = into
+        if (into.size === 1 && only !== p.id) moves.set(p.id, only)
+        else if (doomed.has(p.id)) moves.set(p.id, null)
+      }
+      movePayeeReviews(tx, moves)
       for (const p of emptied) {
         tx.delete(payees).where(eq(payees.id, p.id)).run()
         logChange(tx, actor, {
@@ -804,6 +829,7 @@ export function applyRules(
           summary: `Deleted payee ${p.name}, left with no transactions`,
         })
       }
+      keepNextRenewals(tx, before)
       return tx
         .select({ batch: changes.batch })
         .from(changes)

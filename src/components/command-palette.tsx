@@ -129,6 +129,12 @@ export function CommandPalette() {
               <CommandItem onSelect={() => go(to("/reports"))}>
                 Reports
               </CommandItem>
+              <CommandItem
+                onSelect={() => go(to("/subscriptions"))}
+                keywords={["renewals", "recurring"]}
+              >
+                Subscriptions
+              </CommandItem>
               <CommandItem onSelect={() => go(to("/activity"))}>
                 Activity
               </CommandItem>
@@ -160,6 +166,14 @@ export function CommandPalette() {
                 onSelect={() => go(command("/transactions", "import-csv"))}
               >
                 Import CSV
+              </CommandItem>
+              <CommandItem
+                onSelect={() =>
+                  go(command("/subscriptions", "add-subscription"))
+                }
+                keywords={["recurring", "renewal"]}
+              >
+                Add subscription
               </CommandItem>
               <CommandItem
                 onSelect={() =>

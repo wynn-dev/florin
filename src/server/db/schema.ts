@@ -2,6 +2,7 @@
 // the account it belongs to; the budget has one currency (settings) and only
 // accounts in it can be on budget. Dates are "YYYY-MM-DD" text, months "YYYY-MM".
 import { sql } from "drizzle-orm"
+import { cadences } from "../../shared/subscriptions"
 import {
   index,
   integer,
@@ -160,6 +161,30 @@ export const rules = sqliteTable("rules", {
     { onDelete: "set null" }
   ),
   sortOrder: integer("sort_order").notNull().default(0),
+})
+
+/** Forecasts only: no links to the ledger or any provider. */
+export const subscriptions = sqliteTable("subscriptions", {
+  id: integer().primaryKey(),
+  name: text().notNull(),
+  amount: integer().notNull(),
+  currency: text().notNull(),
+  cadence: text({ enum: cadences }).notNull(),
+  anchor: text().notNull(),
+  active: integer({ mode: "boolean" }).notNull().default(true),
+  /** Stable match, retained even after a rename or stop; null for manual entries. */
+  suggestionKey: text("suggestion_key").unique(),
+  /**
+   * No renewal on or before this day is expected, and no charge on or before
+   * it pays a later one: the newest matched charge when the person picked the
+   * next renewal, or the day before the next one when the plan lost its bank
+   * evidence.
+   */
+  settledThrough: text("settled_through"),
+})
+
+export const dismissedSubscriptions = sqliteTable("dismissed_subscriptions", {
+  key: text().primaryKey(),
 })
 
 /** Envelope budget: the amount assigned to a category in a month. */

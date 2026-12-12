@@ -73,6 +73,7 @@ function useInvalidateAccounts() {
       client.invalidateQueries({ queryKey: ["reports"] }),
       client.invalidateQueries({ queryKey: ["budget"] }),
       client.invalidateQueries({ queryKey: ["activity"] }),
+      client.invalidateQueries({ queryKey: ["subscriptions"] }),
     ])
 }
 
