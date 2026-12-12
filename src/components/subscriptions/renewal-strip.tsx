@@ -38,8 +38,7 @@ export function RenewalStrip({
   )
   const byDay = useMemo(() => {
     const map = new Map<string, Renewal[]>()
-    for (const r of renewals)
-      map.set(r.date, [...(map.get(r.date) ?? []), r])
+    for (const r of renewals) map.set(r.date, [...(map.get(r.date) ?? []), r])
     return map
   }, [renewals])
   // A day's weight in the budget's currency, so a US$ charge and a € one
@@ -47,8 +46,7 @@ export function RenewalStrip({
   const weight = (date: string) =>
     (byDay.get(date) ?? []).reduce(
       (sum, r) =>
-        sum +
-        r.subscription.amount * scaleOf(data, r.subscription.currency),
+        sum + r.subscription.amount * scaleOf(data, r.subscription.currency),
       0
     )
   const heaviest = Math.max(1, ...days.map(weight))
@@ -140,7 +138,7 @@ export function RenewalStrip({
         aria-label="Days"
         aria-orientation="horizontal"
         onKeyDown={onKeyDown}
-        className="-mx-4 overflow-x-auto overscroll-x-contain px-4 [scrollbar-width:none] md:mx-0 md:px-0"
+        className="-mx-4 [scrollbar-width:none] overflow-x-auto overscroll-x-contain px-4 md:mx-0 md:px-0"
       >
         <div className="grid min-w-[calc(35*2.5rem)] grid-cols-[repeat(35,minmax(0,1fr))] md:min-w-0">
           {days.map((date, i) => {
@@ -188,7 +186,9 @@ export function RenewalStrip({
                 <span
                   className={cn(
                     "mt-2 flex size-7 items-center justify-center rounded-full text-[13px] tabular-nums transition-colors group-hover:bg-muted group-focus-visible:ring-2 group-focus-visible:ring-ring",
-                    charges.length ? "text-foreground" : "text-muted-foreground",
+                    charges.length
+                      ? "text-foreground"
+                      : "text-muted-foreground",
                     isToday && "font-semibold text-foreground",
                     isSelected &&
                       "bg-foreground text-background group-hover:bg-foreground"
@@ -263,9 +263,9 @@ function fmt(options: Intl.DateTimeFormatOptions) {
 const at = (date: string) => new Date(`${date}T00:00:00Z`)
 
 function longDay(date: string): string {
-  return fmt({ weekday: "long", day: "numeric", month: "long" }).format(
-    at(date)
-  ).replace(",", "")
+  return fmt({ weekday: "long", day: "numeric", month: "long" })
+    .format(at(date))
+    .replace(",", "")
 }
 
 function weekdayLetter(date: string): string {

@@ -101,7 +101,13 @@ export type RenewalSummary = {
   /** Per month and year: exact in one currency, `approximate` when converted. */
   monthly: { amount: number; currency: string; approximate: boolean } | null
   /** The next charges from today, up to `limit`. */
-  upcoming: { date: string; name: string; amount: number; currency: string }[]
+  upcoming: {
+    id: number
+    date: string
+    name: string
+    amount: number
+    currency: string
+  }[]
   /** Suggestions waiting to be tracked or dismissed. */
   toReview: number
 }
@@ -119,6 +125,7 @@ export function renewalSummary(data: Subscriptions, limit = 3): RenewalSummary {
   const upcoming = renewalsBetween(active, data.today, addDays(data.today, 400))
     .slice(0, limit)
     .map(({ date, subscription: s }) => ({
+      id: s.id,
       date,
       name: s.name,
       amount: s.amount,

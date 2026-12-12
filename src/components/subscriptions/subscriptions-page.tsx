@@ -3,7 +3,11 @@ import { useQuery } from "@tanstack/react-query"
 import { PlusIcon } from "lucide-react"
 import { toast } from "sonner"
 import { CADENCE, combinedTotal, perMonth } from "./parts"
-import { useCreateSubscription, useDismissSuggestion, useUpdateSubscription } from "./queries"
+import {
+  useCreateSubscription,
+  useDismissSuggestion,
+  useUpdateSubscription,
+} from "./queries"
 import { RenewalStrip } from "./renewal-strip"
 import { SubscriptionSheet } from "./subscription-sheet"
 import type {

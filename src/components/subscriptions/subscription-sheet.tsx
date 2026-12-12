@@ -122,7 +122,9 @@ export function SubscriptionSheet({
         }}
       >
         <SheetHeader className="px-6 pt-5 pb-1">
-          <SheetTitle className="pr-6 text-base break-words">{title}</SheetTitle>
+          <SheetTitle className="pr-6 text-base break-words">
+            {title}
+          </SheetTitle>
           <SheetDescription>{description}</SheetDescription>
         </SheetHeader>
         {body}

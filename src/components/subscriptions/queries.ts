@@ -43,7 +43,13 @@ export function useUpdateSubscription() {
 export function useDismissSuggestion() {
   const onSettled = useSettled()
   return useMutation({
-    mutationFn: ({ key, dismissed = true }: { key: string; dismissed?: boolean }) =>
+    mutationFn: ({
+      key,
+      dismissed = true,
+    }: {
+      key: string
+      dismissed?: boolean
+    }) =>
       api<void>("/subscriptions/dismiss", {
         method: "POST",
         body: { key, dismissed },
