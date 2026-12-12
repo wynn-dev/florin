@@ -14,10 +14,20 @@ import { api, queries } from "@/lib/api"
  * a failed sync), then what agents haven't got to in a day. One action each.
  */
 export function NeedsAttention() {
-  const query = useQuery({ ...queries.attention(), ...live })
+  const query = useQuery({
+    ...queries.attention(),
+    ...live,
+    // The plan already lists these balances with direct links to fix them.
+    select: ({ items }) => ({
+      items: items.filter(
+        (item) => item.id !== "unassigned" && !item.id.startsWith("overspent:")
+      ),
+    }),
+  })
+  if (query.data?.items.length === 0) return null
   return (
-    <section className="flex flex-col gap-2">
-      <h2 className="text-sm font-medium">Needs attention</h2>
+    <section className="border-rule flex flex-col gap-2 border-t pt-5">
+      <h2 className="text-title">Needs attention</h2>
       <QueryState
         query={query}
         skeleton={
@@ -27,19 +37,13 @@ export function NeedsAttention() {
           </div>
         }
       >
-        {({ items }) =>
-          items.length ? (
-            <ul className="-mx-2 flex flex-col">
-              {items.map((item) => (
-                <Row key={item.id} item={item} />
-              ))}
-            </ul>
-          ) : (
-            <p className="text-sm text-muted-foreground">
-              Nothing needs you right now.
-            </p>
-          )
-        }
+        {({ items }) => (
+          <ul className="-mx-2 flex flex-col">
+            {items.map((item) => (
+              <Row key={item.id} item={item} />
+            ))}
+          </ul>
+        )}
       </QueryState>
     </section>
   )
@@ -47,7 +51,7 @@ export function NeedsAttention() {
 
 function Row({ item }: { item: AttentionItem }) {
   return (
-    <li className="flex min-h-10 items-center gap-3 rounded-md px-2 py-1.5 text-sm">
+    <li className="flex min-h-11 items-center gap-3 rounded-md px-2 py-1.5 text-sm md:min-h-10">
       {item.who === "person" && (
         <span
           aria-hidden
@@ -89,7 +93,7 @@ function Action({ item }: { item: AttentionItem }) {
       <Button
         variant="outline"
         size="sm"
-        className="h-7 shrink-0"
+        className="h-11 shrink-0 md:h-9"
         disabled={run.isPending}
         onClick={() => run.mutate(action.post)}
       >
@@ -98,7 +102,12 @@ function Action({ item }: { item: AttentionItem }) {
       </Button>
     )
   return (
-    <Button variant="outline" size="sm" className="h-7 shrink-0" asChild>
+    <Button
+      variant="outline"
+      size="sm"
+      className="h-11 shrink-0 md:h-9"
+      asChild
+    >
       <Link
         to={action.to as never}
         search={action.search as never}
