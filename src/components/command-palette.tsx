@@ -181,7 +181,7 @@ export function CommandPalette() {
           className={cn(
             "rounded-none! p-0 max-sm:h-dvh",
             // The field: large and bare, on a hairline.
-            "[&_[data-slot=command-input-wrapper]]:border-b [&_[data-slot=command-input-wrapper]]:border-rule [&_[data-slot=command-input-wrapper]]:p-0",
+            "[&_[data-slot=command-input-wrapper]]:flex-1 [&_[data-slot=command-input-wrapper]]:p-0",
             "[&_[data-slot=input-group]]:h-13! [&_[data-slot=input-group]]:rounded-none! [&_[data-slot=input-group]]:border-0 [&_[data-slot=input-group]]:bg-transparent! [&_[data-slot=input-group]]:px-2",
             "[&_[data-slot=command-input]]:text-base",
             // Groups: kicker headings, 40px rows (44px on a phone).
@@ -189,7 +189,7 @@ export function CommandPalette() {
             "[&_[data-slot=command-item]]:min-h-11 sm:[&_[data-slot=command-item]]:min-h-9"
           )}
         >
-          <div className="flex items-center">
+          <div className="flex items-center border-b border-rule">
             <CommandInput
               placeholder="Find an entry, a page or an action"
               value={search}
@@ -199,7 +199,7 @@ export function CommandPalette() {
             <button
               type="button"
               onClick={() => setOpen(false)}
-              className="h-13 shrink-0 border-b border-rule px-4 text-sm text-muted-foreground sm:hidden"
+              className="h-13 shrink-0 px-4 text-sm text-muted-foreground sm:hidden"
             >
               Cancel
             </button>
