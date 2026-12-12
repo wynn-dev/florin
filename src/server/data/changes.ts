@@ -220,6 +220,22 @@ export function liveTransactionChange() {
   )
 }
 
+export function liveTransactionChangeIds(items: Change[]) {
+  const ids = items
+    .filter((item) => item.entity === "transaction")
+    .map((item) => item.id)
+  if (!ids.length) return new Set<number>()
+  return new Set(
+    db()
+      .select({ id: changes.id })
+      .from(changes)
+      .innerJoin(transactions, liveTransactionChange())
+      .where(inArray(changes.id, ids))
+      .all()
+      .map((row) => row.id)
+  )
+}
+
 function entries(batches: number[]): ActivityEntry[] {
   if (!batches.length) return []
   const rows = db()

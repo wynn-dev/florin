@@ -366,6 +366,7 @@ export function applyRows(
         tx.update(transactions)
           .set({
             status: row.status,
+            pendingMatch: existing.pendingMatch && row.status === "pending",
             amount: row.amount,
             date: row.date,
             bookedDate: row.bookedDate ?? null,
@@ -409,6 +410,7 @@ export function applyRows(
         tx.update(transactions)
           .set({
             importedId: booked.importedId,
+            pendingMatch: false,
             status: "cleared",
             amount: booked.amount,
             date: booked.date,
@@ -421,10 +423,11 @@ export function applyRows(
         continue
       }
       const addedBy = creator(tx, p.id)
-      if (!addedBy) continue
-      if (!addedBy.startsWith("bank-sync")) {
+      if (!addedBy && !p.pendingMatch) continue
+      if (p.pendingMatch || !addedBy?.startsWith("bank-sync")) {
         tx.update(transactions)
           .set({
+            pendingMatch: false,
             importedId: null,
             importedPayee: null,
             bookedDate: null,
@@ -472,6 +475,7 @@ export function applyRows(
         tx.update(transactions)
           .set({
             importedId: row.importedId,
+            pendingMatch: row.status === "pending",
             importedPayee: row.payee || null,
             bookedDate: row.bookedDate ?? null,
             status: row.status,

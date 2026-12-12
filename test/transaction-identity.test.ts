@@ -4,6 +4,7 @@ import { Route as transaction } from "@/routes/api/transactions/$id"
 import * as data from "@/server/data"
 import { closeDatabase, db, schema } from "@/server/db"
 import { applyRows } from "@/server/enablebanking/sync"
+import { ledgerRequest } from "@/server/tern/ledger"
 
 useTempHome()
 
@@ -97,6 +98,61 @@ test("one insert can reserve several IDs even after the highest row is gone", ()
     .all()
   expect(first.id).toBeGreaterThan(previous.id)
   expect(second.id).toBeGreaterThan(first.id)
+})
+
+test("a dropped match clears a generated transfer leg even after restart", () => {
+  const accountId = account("Manual transfer")
+  const transferAccountId = account("Receiving")
+  const transfer = data.createTransaction("person", {
+    accountId,
+    transferAccountId,
+    date,
+    amount: -10000,
+  })
+  const mirror = data.getTransaction(transfer.transferId!)
+  const hold = {
+    date,
+    amount: 10000,
+    importedId: "pend:mirror",
+    payee: "Hold",
+    status: "pending" as const,
+    cancelled: false,
+  }
+  expect(applyRows(bank, transferAccountId, [hold], null).matched).toBe(1)
+  expect(data.getAccount(transferAccountId).clearedBalance).toBe(0)
+  closeDatabase()
+  expect(applyRows(bank, transferAccountId, [], null).removed).toBe(0)
+  expect(data.getTransaction(mirror.id)).toEqual(mirror)
+  expect(data.getTransaction(transfer.id)).toEqual(transfer)
+  expect(data.getAccount(transferAccountId).clearedBalance).toBe(10000)
+})
+
+test("delete refuses the whole selection if Undo cannot recreate an old imbalance", () => {
+  const accountId = account("Legacy transfer")
+  const transferAccountId = account("Legacy mirror")
+  const plain = data.createTransaction("person", {
+    accountId,
+    date,
+    amount: -100,
+  })
+  const transfer = data.createTransaction("person", {
+    accountId,
+    transferAccountId,
+    date,
+    amount: -10000,
+  })
+  db()
+    .$client.prepare("UPDATE transactions SET amount = 11000 WHERE id = ?")
+    .run(transfer.transferId)
+  const ids = [plain.id, transfer.id]
+  expect(ledgerRequest("DELETE", "/api/transactions", { ids })).toMatchObject({
+    status: 400,
+    data: { error: expect.stringMatching(/undo/i) },
+  })
+  expect(data.getTransaction(plain.id)).toEqual(plain)
+  expect(data.getTransaction(transfer.id).transferAmount).toBe(11000)
+  data.updateTransaction("person", transfer.id, { transferAmount: 10000 })
+  expect(ledgerRequest("DELETE", "/api/transactions", { ids }).status).toBe(204)
 })
 
 test("an account-only move out of FX balances the mirror, not a linked bank entry", () => {

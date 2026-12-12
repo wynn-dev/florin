@@ -9,6 +9,7 @@ import { databasePath } from "@/server/config"
 import * as data from "@/server/data"
 import { closeDatabase, db, openDatabase, schema } from "@/server/db"
 import { applyRows } from "@/server/enablebanking/sync"
+import { getActivity } from "@/server/mcp/tools/reports"
 import { updateTransactions } from "@/server/mcp/tools/transactions"
 
 const home = useTempHome()
@@ -32,6 +33,48 @@ function legacyLedger() {
   closeDatabase()
   return new DatabaseSync(databasePath())
 }
+
+test("one unrelated update cannot both remove and replace a pending bank row", () => {
+  const old = legacyLedger()
+  old.exec(`
+    INSERT INTO accounts (name, type, currency, on_budget) VALUES ('Current', 'checking', 'EUR', 1);
+    INSERT INTO transactions (account_id, date, amount, imported_id, status) VALUES
+      (1, '${date}', -5000, 'pend:hold', 'pending'), (1, '${date}', -100, NULL, 'cleared');
+    INSERT INTO changes (batch, actor, action, entity, entity_id, summary) VALUES
+      (1, 'person', 'create', 'account', 1, 'Current'),
+      (2, '${actor}', 'create', 'transaction', 1, 'Hold'),
+      (3, 'person', 'create', 'transaction', 2, 'Purchase'),
+      (4, 'person', 'update', 'transaction', 2, 'Memo');
+  `)
+  old.close()
+  expect(data.getActivityEntry(2).transactions).toBe(1)
+  expect(applyRows(actor, 1, [], null).removed).toBe(1)
+  expect(data.getAccount(1).balance).toBe(-100)
+})
+
+test("MCP activity only exposes live transaction IDs after legacy reuse", () => {
+  const old = legacyLedger()
+  old.exec(`
+    INSERT INTO accounts (name, type, currency, on_budget) VALUES ('Current', 'checking', 'EUR', 1);
+    INSERT INTO transactions (account_id, date, amount, notes) VALUES (1, '${date}', -500, 'Replacement');
+    INSERT INTO changes (batch, actor, action, entity, entity_id, summary) VALUES
+      (1, 'mcp:Test', 'create', 'transaction', 1, 'First'),
+      (2, 'person', 'delete', 'transaction', 1, 'Deleted'),
+      (3, 'person', 'create', 'transaction', 1, 'Replacement');
+  `)
+  old.close()
+  const activity = (source: string) =>
+    getActivity.run({ actor: source }, { actor: () => "mcp:Test" }) as {
+      items: Record<string, unknown>[]
+    }
+  const [detached] = activity("mcp:Test").items
+  expect(detached).not.toHaveProperty("entityId")
+  expect(detached).toMatchObject({ historicalEntityId: 1, summary: "First" })
+  const [live, deletion] = activity("person").items
+  expect(live).toMatchObject({ entityId: 1, summary: "Replacement" })
+  expect(deletion).not.toHaveProperty("entityId")
+  expect(data.listActivity({ actor: "mcp:Test" }).items[0].entityId).toBe(1)
+})
 
 test("only demonstrably current lines link to upgraded rows; the full audit survives", () => {
   const old = legacyLedger()

@@ -736,6 +736,16 @@ export function deleteTransactions(actor: Actor, ids: number[]): void {
   db().transaction((tx) => {
     const doomed = checkList(ids, "ids").map((id) => getTransaction(id, tx))
     for (const t of doomed) {
+      if (
+        t.transferAccountId &&
+        !t.transferKept &&
+        t.transferAmount !== -t.amount &&
+        getAccount(t.accountId).currency ===
+          getAccount(t.transferAccountId).currency
+      )
+        throw new InvalidInput(
+          "Undo cannot restore an unbalanced same-currency transfer. Correct the amounts or unlink it before deleting."
+        )
       tx.delete(transactions).where(eq(transactions.id, t.id)).run()
       if (t.importedId && BANK_ROW_ID.test(t.importedId))
         tx.insert(deletedImports)

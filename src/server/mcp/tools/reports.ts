@@ -10,6 +10,7 @@ import {
   listActivity,
   listFxRates,
   listHoldings,
+  liveTransactionChangeIds,
   netWorth,
   netWorthRange,
   netWorthReport,
@@ -156,7 +157,7 @@ export const getActivity = defineTool({
   name: "get_activity",
   title: "Read the change log",
   description:
-    "Who changed what, newest first: every write records its actor and a one-line summary. Actors: person (the dashboard), mcp:<client> (an MCP client, by its token's name), bank-sync:<bank> (Enable Banking sync of that bank, or SnapTrade sync of that broker), ibkr (the Interactive Brokers report), import:<file> (a CSV import), demo (sample data). actor filters to one exactly; a prefix ending in ':' matches all of a kind: 'mcp:' every MCP client, 'bank-sync:' every bank, 'import:' every file. Paged.",
+    "Who changed what, newest first: every write records its actor and a one-line summary. For transactions, only entityId identifies a live row; historicalEntityId is for audit only, never for lookup or editing. Actors: person (the dashboard), mcp:<client> (an MCP client, by its token's name), bank-sync:<bank> (Enable Banking sync of that bank, or SnapTrade sync of that broker), ibkr (the Interactive Brokers report), import:<file> (a CSV import), demo (sample data). actor filters to one exactly; a prefix ending in ':' matches all of a kind: 'mcp:' every MCP client, 'bank-sync:' every bank, 'import:' every file. Paged.",
   input: {
     actor: z.string().optional(),
     limit: zLimit(50, 500),
@@ -165,13 +166,18 @@ export const getActivity = defineTool({
   kind: "read",
   run: ({ actor, limit = 50, offset = 0 }) => {
     const result = listActivity({ actor, limit, offset })
+    const live = liveTransactionChangeIds(result.items)
     return page(
       result.items.map((c) => ({
         at: c.at,
         actor: c.actor,
         action: c.action,
         entity: c.entity,
-        ...(c.entityId !== null ? { entityId: c.entityId } : {}),
+        ...(c.entityId === null
+          ? {}
+          : c.entity === "transaction" && !live.has(c.id)
+            ? { historicalEntityId: c.entityId }
+            : { entityId: c.entityId }),
         summary: c.summary,
       })),
       result.total,

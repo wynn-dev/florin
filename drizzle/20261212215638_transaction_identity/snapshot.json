@@ -866,6 +866,16 @@
     },
     {
       "table": "transactions",
+      "name": "pending_match",
+      "type": "integer",
+      "notNull": true,
+      "autoincrement": false,
+      "default": "false",
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "transactions",
       "name": "account_id",
       "type": "integer",
       "notNull": true,

@@ -2,6 +2,7 @@ ALTER TABLE `transactions` ADD `history_after` integer DEFAULT 0 NOT NULL;--> st
 CREATE TABLE `__new_transactions` (
 	`id` integer PRIMARY KEY AUTOINCREMENT,
 	`history_after` integer DEFAULT 0 NOT NULL,
+	`pending_match` integer DEFAULT false NOT NULL,
 	`account_id` integer NOT NULL,
 	`date` text NOT NULL,
 	`amount` integer NOT NULL,
@@ -20,26 +21,26 @@ CREATE TABLE `__new_transactions` (
 	CONSTRAINT "transaction_id_safe" CHECK("id" <= 9007199254740991)
 );
 --> statement-breakpoint
-WITH possible_loss AS MATERIALIZED (
-  SELECT max(id) AS boundary, CASE WHEN action = 'update' THEN entity_id END AS survivor
-  FROM changes
-  WHERE (action = 'delete' AND entity IN ('account', 'transaction'))
-     OR (entity = 'transaction' AND action = 'update' AND related_id IS NULL)
-  GROUP BY survivor ORDER BY boundary DESC LIMIT 2
-), possible_insert AS MATERIALIZED (
+WITH possible_insert AS MATERIALIZED (
   SELECT max(id) AS boundary, CASE WHEN entity = 'transaction' THEN entity_id END AS source
   FROM changes
   WHERE entity IN ('account', 'transaction') AND action IN ('create', 'update') AND related_id IS NULL
   GROUP BY source ORDER BY boundary DESC LIMIT 2
+), possible_loss AS MATERIALIZED (
+  SELECT * FROM (
+    SELECT source, CASE WHEN action = 'update' THEN entity_id END AS survivor,
+      max(id) AS loss, row_number() OVER (PARTITION BY source ORDER BY max(id) DESC) AS priority
+    FROM changes JOIN possible_insert ON id < boundary
+    WHERE (action = 'delete' AND entity IN ('account', 'transaction'))
+       OR (entity = 'transaction' AND action = 'update' AND related_id IS NULL)
+    GROUP BY source, survivor
+  ) WHERE priority <= 2
 )
 INSERT INTO `__new_transactions`(`id`, `account_id`, `date`, `amount`, `payee_id`, `category_id`, `notes`, `status`, `transfer_id`, `imported_id`, `imported_payee`, `booked_date`, `created_at`, `history_after`)
 SELECT `id`, `account_id`, `date`, `amount`, `payee_id`, `category_id`, `notes`, `status`, `transfer_id`, `imported_id`, `imported_payee`, `booked_date`, `created_at`,
   max(
     coalesce((SELECT max(id) - 1 FROM changes WHERE entity = 'transaction' AND entity_id = t.id AND action = 'create'), 0),
-    min(
-      coalesce((SELECT max(boundary) FROM possible_loss WHERE survivor IS NOT t.id), 0),
-      coalesce((SELECT max(boundary) FROM possible_insert WHERE source IS NOT t.id), 0)
-    )
+    coalesce((SELECT max(loss) FROM possible_loss WHERE survivor IS NOT t.id AND source IS NOT t.id), 0)
   )
 FROM transactions t;--> statement-breakpoint
 DROP TABLE `transactions`;--> statement-breakpoint
