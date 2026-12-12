@@ -185,11 +185,9 @@ export function ActivityLog({
     <div className="flex flex-col">
       {days.map(({ day, count, items }) => (
         <section key={day} aria-label={formatDayHeading(day)}>
-          <h2 className="sticky top-0 z-10 flex items-baseline justify-between border-b border-border bg-background pt-5 pb-1.5">
-            <span className="text-sm font-semibold">
-              {formatDayHeading(day)}
-            </span>
-            <span className="text-xs text-muted-foreground tabular-nums">
+          <h2 className="sticky top-0 z-10 flex items-baseline justify-between border-b border-foreground/80 bg-background pt-6 pb-1.5">
+            <span className="text-title">{formatDayHeading(day)}</span>
+            <span className="text-[13px] text-muted-foreground tabular-nums">
               {count} {count === 1 ? "entry" : "entries"}
             </span>
           </h2>
@@ -385,7 +383,7 @@ export function ActivityRow({
       expandable={hasDetail(entry)}
     />
   )
-  const rule = nested ? "" : "border-b border-border/60 last:border-0"
+  const rule = nested ? "" : "border-b border-rule last:border-0"
 
   if (!hasDetail(entry))
     return (
@@ -428,7 +426,7 @@ function RunRow({ entries }: { entries: ActivityEntry[] }) {
     <Collapsible
       open={open}
       onOpenChange={setOpen}
-      className="border-b border-border/60 last:border-0"
+      className="border-b border-rule last:border-0"
     >
       <CollapsibleTrigger
         title={`${entries.length} entries, ${span}`}
@@ -456,10 +454,10 @@ function RunRow({ entries }: { entries: ActivityEntry[] }) {
       </CollapsibleTrigger>
       <CollapsibleContent>
         {/* A hairline down the source column ties the run's entries to its header. */}
-        <div className="relative mb-2 border-l border-border pl-3 md:border-l-0 md:pl-0">
+        <div className="relative mb-2 border-l border-rule pl-3 md:border-l-0 md:pl-0">
           <span
             aria-hidden
-            className="absolute inset-y-0 left-[calc(3rem+1rem)] hidden w-px bg-border md:block"
+            className="absolute inset-y-0 left-[calc(3rem+1rem)] hidden w-px bg-rule md:block"
           />
           {entries.map((entry) => (
             <ActivityRow key={entry.id} entry={entry} nested />
@@ -503,7 +501,7 @@ function EntryDetail({ entry }: { entry: ActivityEntry }) {
               key={month}
               to="/budget/$month"
               params={{ month }}
-              className="inline-flex items-center gap-1 font-medium underline-offset-4 hover:underline"
+              className={MORE}
             >
               {formatMonth(month)} in Budget
               <ArrowRightIcon aria-hidden className="size-3.5" />
@@ -516,6 +514,11 @@ function EntryDetail({ entry }: { entry: ActivityEntry }) {
 }
 
 const SHOWN = 10
+
+// MoreLink's look (@/components/page), on a Link that keeps its route's typed
+// params and search.
+const MORE =
+  "inline-flex w-fit items-center gap-1 rounded-sm text-[13px] whitespace-nowrap text-muted-foreground transition-colors hover:text-foreground focus-visible:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
 
 /**
  * The transactions an entry added or changed, as they are now, each with
@@ -574,7 +577,7 @@ function TouchedRows({ entry }: { entry: ActivityEntry }) {
           </span>
         )}
       </div>
-      <ol className="flex flex-col border-y border-border/60">
+      <ol className="flex flex-col border-y border-rule">
         {items.map((t, i) => (
           <TouchedRow
             key={t.id}
@@ -588,7 +591,7 @@ function TouchedRows({ entry }: { entry: ActivityEntry }) {
       <Link
         to="/transactions"
         search={{ change: entry.id }}
-        className="inline-flex items-center gap-1 self-start pt-2.5 font-medium underline-offset-4 hover:underline"
+        className={cn(MORE, "mt-2.5 self-start")}
       >
         {total > items.length
           ? `All ${total} in Transactions`
@@ -614,7 +617,7 @@ function TouchedRow({
 }) {
   const evidence = history.data ? rowEvidence(history.data, batch) : null
   return (
-    <li className="grid grid-cols-[3.75rem_minmax(0,1fr)_auto] gap-x-3 border-b border-border/60 py-2 last:border-0 md:grid-cols-[4.5rem_minmax(0,1fr)_minmax(0,10rem)_7rem]">
+    <li className="grid grid-cols-[3.75rem_minmax(0,1fr)_auto] gap-x-3 border-b border-rule py-2 last:border-0 md:grid-cols-[4.5rem_minmax(0,1fr)_minmax(0,10rem)_7rem]">
       <span className="text-muted-foreground tabular-nums">
         {t.status === "pending" ? "Pending" : formatDate(t.date)}
       </span>

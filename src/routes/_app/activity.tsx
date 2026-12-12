@@ -36,7 +36,7 @@ function Activity() {
     void navigate({ search: next, replace: true })
   return (
     <Page title="Activity" parent={{ label: "Home", to: "/" }}>
-      <div className="flex w-full max-w-5xl flex-col gap-2">
+      <div className="flex flex-col gap-2">
         <ActivityFilters search={search} onChange={set} />
         <ActivityLog search={search} onClear={() => set({})} />
       </div>
