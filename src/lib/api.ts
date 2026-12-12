@@ -25,6 +25,7 @@ import type {
 import type { FxStatus, Job } from "@/shared/jobs"
 import type { McpTokenList } from "@/shared/mcp"
 import type { SetupStatus } from "@/shared/setup"
+import type { Subscriptions } from "@/shared/subscriptions"
 import type { UpdateStatus } from "@/shared/update"
 
 export class ApiError extends Error {
@@ -169,6 +170,11 @@ export const queries = {
     queryOptions({
       queryKey: ["setup"],
       queryFn: () => api<SetupStatus>("/setup"),
+    }),
+  subscriptions: () =>
+    queryOptions({
+      queryKey: ["subscriptions"],
+      queryFn: () => api<Subscriptions>("/subscriptions"),
     }),
 }
 
