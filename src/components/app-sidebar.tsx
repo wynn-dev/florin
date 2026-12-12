@@ -8,6 +8,7 @@ import {
   MoonIcon,
   PiggyBankIcon,
   RefreshCwIcon,
+  RepeatIcon,
   SettingsIcon,
   SunIcon,
   WalletIcon,
@@ -162,6 +163,19 @@ export function AppSidebar() {
                 )}
               </SidebarMenuItem>
             ))}
+            {/* Not in NAV: the phone's bottom bar stays at five. */}
+            <SidebarMenuItem>
+              <SidebarMenuButton
+                asChild
+                tooltip="Subscriptions"
+                isActive={isActive("/subscriptions", pathname)}
+              >
+                <Link to="/subscriptions">
+                  <RepeatIcon />
+                  <span>Subscriptions</span>
+                </Link>
+              </SidebarMenuButton>
+            </SidebarMenuItem>
           </SidebarMenu>
         </SidebarGroup>
       </SidebarContent>

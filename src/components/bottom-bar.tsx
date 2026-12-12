@@ -1,5 +1,6 @@
 // The phone's navigation: a fixed bar with the five places, and the ⋯ menu
-// at the right of Overview's header with sync state, Settings and the theme.
+// at the right of Overview's header with sync state, Subscriptions, Settings
+// and the theme.
 import { Link, useNavigate, useRouterState } from "@tanstack/react-router"
 import { EllipsisIcon } from "lucide-react"
 import { NAV, THEMES, isActive } from "@/components/app-sidebar"
@@ -92,6 +93,11 @@ export function PhoneMenu({ className }: { className?: string }) {
             <DropdownMenuSeparator />
           </>
         )}
+        <DropdownMenuItem
+          onSelect={() => void navigate({ to: "/subscriptions" })}
+        >
+          Subscriptions
+        </DropdownMenuItem>
         <DropdownMenuItem onSelect={() => void navigate({ to: "/settings" })}>
           Settings
         </DropdownMenuItem>
