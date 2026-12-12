@@ -11,6 +11,7 @@ import { getCategory } from "./categories"
 import { inBatch, logChange } from "./changes"
 import { convert } from "./fx"
 import { cleanPayee } from "./importing"
+import { movePayeeReviews } from "./subscriptions"
 import {
   eachItem,
   getTransaction,
@@ -797,6 +798,7 @@ export function applyRules(
       runTransfers(tx, false)
       for (const p of emptied) {
         tx.delete(payees).where(eq(payees.id, p.id)).run()
+        movePayeeReviews(tx, p.id, null)
         logChange(tx, actor, {
           action: "delete",
           entity: "payee",

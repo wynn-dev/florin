@@ -1,11 +1,16 @@
+import { QueryClient } from "@tanstack/react-query"
 import { describe, expect, test } from "vitest"
 import {
   combinedTotal,
+  currencyChoices,
+  dayWeight,
   renewalSummary,
   renewalsBetween,
   scaleOf,
   shortDate,
 } from "@/components/subscriptions/parts"
+import { invalidateAfterEdit } from "@/components/transactions/queries"
+import { queries } from "@/lib/api"
 import type { Subscription, Subscriptions } from "@/shared/subscriptions"
 
 let nextId = 1
@@ -141,5 +146,72 @@ describe("short dates", () => {
     expect(shortDate("2026-03-04", "2026-12-12")).not.toMatch(/2026/)
     expect(shortDate("2027-12-04", "2026-12-12")).toMatch(/2027/)
     expect(shortDate("2025-12-04", "2026-12-12")).toMatch(/2025/)
+  })
+})
+
+describe("the strip's marks", () => {
+  const on = (...subs: Subscription[]) =>
+    subs.map((subscription) => ({ date: "2026-12-20", subscription }))
+  const eur = sub({ amount: 1000 })
+  const usd = sub({ amount: 1000, currency: "USD" })
+
+  test("weigh money when every currency converts", () => {
+    const rated = data({
+      totals: [
+        {
+          currency: "EUR",
+          monthly: 1000,
+          yearly: 12000,
+          converted: { monthly: 1000, yearly: 12000 },
+        },
+        {
+          currency: "USD",
+          monthly: 1000,
+          yearly: 12000,
+          converted: { monthly: 900, yearly: 10800 },
+        },
+      ],
+    })
+    expect(dayWeight(rated, on(eur, usd))).toBeCloseTo(1900)
+  })
+
+  test("count charges rather than add unlike currencies", () => {
+    const unrated = data({
+      totals: [
+        {
+          currency: "EUR",
+          monthly: 1000,
+          yearly: 12000,
+          converted: { monthly: 1000, yearly: 12000 },
+        },
+        { currency: "USD", monthly: 1000, yearly: 12000, converted: null },
+      ],
+    })
+    expect(dayWeight(unrated, on(eur, usd))).toBe(2)
+    expect(dayWeight(unrated, on(eur))).toBe(1)
+  })
+})
+
+describe("the sheet's currencies", () => {
+  test("offer every supported currency, likely ones first", () => {
+    const choices = currencyChoices("EUR", "EUR", ["EUR"])
+    expect(choices[0]).toBe("EUR")
+    expect(choices).toEqual(expect.arrayContaining(["CAD", "CHF", "JPY"]))
+    expect(new Set(choices).size).toBe(choices.length)
+    expect(currencyChoices("XAU", "EUR", ["SEK"]).slice(0, 3)).toEqual([
+      "XAU",
+      "EUR",
+      "SEK",
+    ])
+  })
+})
+
+describe("the cached list", () => {
+  test("goes stale after a ledger edit or import", () => {
+    const client = new QueryClient()
+    const { queryKey } = queries.subscriptions()
+    client.setQueryData(queryKey, data({}))
+    invalidateAfterEdit(client)
+    expect(client.getQueryState(queryKey)?.isInvalidated).toBe(true)
   })
 })

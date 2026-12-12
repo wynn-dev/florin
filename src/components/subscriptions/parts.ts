@@ -7,6 +7,7 @@ import type {
   Subscriptions,
 } from "@/shared/subscriptions"
 import { addDays, formatDate, getLocale } from "@/lib/format"
+import { CURRENCIES } from "@/components/settings/choices"
 
 export const CADENCE: Record<
   Cadence,
@@ -103,6 +104,31 @@ export function scaleOf(data: Subscriptions, currency: string): number {
   return total?.converted && total.yearly
     ? total.converted.yearly / total.yearly
     : 1
+}
+
+/**
+ * A day's mark on the strip: its money in the budget's currency when the
+ * amounts can be compared (one currency, or every rate known), else how many
+ * charges it has. Never adds up unlike currencies as if they were one.
+ */
+export function dayWeight(data: Subscriptions, renewals: Renewal[]): number {
+  const comparable = combinedTotal(data) !== null
+  return renewals.reduce(
+    (sum, { subscription: s }) =>
+      sum + (comparable ? s.amount * scaleOf(data, s.currency) : 1),
+    0
+  )
+}
+
+/** What the sheet's Currency menu offers: the likely ones first, then all. */
+export function currencyChoices(
+  current: string,
+  budget: string,
+  accounts: readonly string[]
+): string[] {
+  return [
+    ...new Set([current, budget, ...accounts, ...CURRENCIES].filter(Boolean)),
+  ]
 }
 
 /**

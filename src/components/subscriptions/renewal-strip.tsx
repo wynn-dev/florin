@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react"
 import { ChevronLeftIcon, ChevronRightIcon } from "lucide-react"
-import { CADENCE, renewalsBetween, scaleOf, shortDate } from "./parts"
+import { CADENCE, dayWeight, renewalsBetween, shortDate } from "./parts"
 import type { Renewal } from "./parts"
 import type { Subscription, Subscriptions } from "@/shared/subscriptions"
 import { Money } from "@/components/money"
@@ -14,9 +14,10 @@ const DAYS = 35
 /**
  * Coming up: the next five weeks as a typeset strip of days, each day's
  * expected charges a mark rising from the baseline (taller is more money,
- * across currencies at today's rates). Pick a day, by click, tap or the
- * arrow keys, to read what renews on it below; ‹ › page by five weeks. The
- * first day with a charge starts selected.
+ * across currencies at today's rates, or more charges when a rate is
+ * missing). Pick a day, by click, tap or the arrow keys, to read what renews
+ * on it below; ‹ › page by five weeks. The first day with a charge starts
+ * selected.
  */
 export function RenewalStrip({
   data,
@@ -41,14 +42,7 @@ export function RenewalStrip({
     for (const r of renewals) map.set(r.date, [...(map.get(r.date) ?? []), r])
     return map
   }, [renewals])
-  // A day's weight in the budget's currency, so a US$ charge and a € one
-  // stand at comparable heights.
-  const weight = (date: string) =>
-    (byDay.get(date) ?? []).reduce(
-      (sum, r) =>
-        sum + r.subscription.amount * scaleOf(data, r.subscription.currency),
-      0
-    )
+  const weight = (date: string) => dayWeight(data, byDay.get(date) ?? [])
   const heaviest = Math.max(1, ...days.map(weight))
 
   const [selected, setSelected] = useState<string | null>(null)

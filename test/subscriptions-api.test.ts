@@ -294,3 +294,101 @@ describe("local evidence", () => {
     expect(data.getSubscriptions().suggestions).toEqual([])
   })
 })
+
+function history() {
+  const card = data.createAccount("person", { name: "Card", type: "credit" })
+  return (payeeName: string, amount: number, dates: string[]) =>
+    data.createTransactions(
+      "person",
+      dates.map((date) => ({ date, payeeName, amount, accountId: card.id }))
+    )
+}
+
+function track() {
+  const [suggestion] = data.getSubscriptions().suggestions
+  return data.createSubscription("person", {
+    ...suggestion,
+    suggestionKey: suggestion.key,
+  })
+}
+
+describe("an early charge", () => {
+  useTempHome()
+
+  test("pays its cycle, at the month end and mid-month", () => {
+    vi.setSystemTime(new Date("2026-01-29T12:00:00Z"))
+    const add = history()
+    add("Music", -999, ["2025-11-30", "2025-12-31", "2026-01-29"])
+    expect(data.getSubscriptions().suggestions[0].nextRenewal).toBe(
+      "2026-02-28"
+    )
+    expect(track().nextRenewal).toBe("2026-02-28")
+    vi.setSystemTime(new Date("2026-01-31T12:00:00Z"))
+    expect(data.getSubscriptions().subscriptions[0].nextRenewal).toBe(
+      "2026-02-28"
+    )
+
+    vi.setSystemTime(new Date("2026-01-01T12:00:00Z"))
+    add("Paper", -500, ["2025-10-04", "2025-11-04", "2025-12-04"])
+    const paper = track()
+    expect(paper.nextRenewal).toBe("2026-01-04")
+    vi.setSystemTime(new Date("2026-01-03T12:00:00Z"))
+    add("Paper", -500, ["2026-01-03"])
+    const after = data.getSubscriptions().subscriptions
+    expect(after.find((s) => s.id === paper.id)?.nextRenewal).toBe("2026-02-04")
+  })
+})
+
+describe("a deleted payee", () => {
+  useTempHome()
+
+  test("doesn't pass its reviews to the next payee with its id", () => {
+    vi.setSystemTime(new Date("2026-01-31T12:00:00Z"))
+    const add = history()
+    add("Music", -999, ["2025-11-30", "2025-12-31", "2026-01-29"])
+    const music = track()
+    add("Paper", -500, ["2025-11-05", "2025-12-05", "2026-01-05"])
+    const [paper] = data.getSubscriptions().suggestions
+    data.dismissSubscription("person", paper.key)
+    for (const payee of data.listPayees().items)
+      data.deletePayee("person", payee.id)
+    add("Sports", -4500, ["2025-11-30", "2025-12-31", "2026-01-31"])
+    add("Gym", -2000, ["2025-11-10", "2025-12-10", "2026-01-10"])
+    const result = data.getSubscriptions()
+    expect(result.subscriptions).toMatchObject([
+      { id: music.id, name: "Music", source: "manual", charges: [] },
+    ])
+    expect(result.suggestions.map((s) => s.name).sort()).toEqual([
+      "Gym",
+      "Sports",
+    ])
+  })
+})
+
+describe("merging payees", () => {
+  useTempHome()
+
+  test("keeps tracked and dismissed reviews with the charges", () => {
+    vi.setSystemTime(new Date("2026-01-31T12:00:00Z"))
+    const add = history()
+    const music = data.createPayee("person", "Music")
+    add("Music AB", -999, ["2025-11-30", "2025-12-31", "2026-01-29"])
+    const tracked = track()
+    add("Paper Ltd", -500, ["2025-11-05", "2025-12-05", "2026-01-05"])
+    const paper = data.createPayee("person", "Paper")
+    data.dismissSubscription(
+      "person",
+      data.getSubscriptions().suggestions[0].key
+    )
+    const id = (name: string) =>
+      data.listPayees().items.find((p) => p.name === name)!.id
+    data.mergePayees("person", music.id, [id("Music AB")])
+    data.mergePayees("person", paper.id, [id("Paper Ltd")])
+    const result = data.getSubscriptions()
+    expect(result.suggestions).toEqual([])
+    expect(result.subscriptions).toMatchObject([
+      { id: tracked.id, source: "suggested", charges: tracked.charges },
+    ])
+    expect(result.totals[0].monthly).toBe(999)
+  })
+})

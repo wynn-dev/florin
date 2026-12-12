@@ -2,6 +2,7 @@ import { asc, eq, sql } from "drizzle-orm"
 import { db, schema } from "../db"
 import { logChange } from "./changes"
 import { getCategory } from "./categories"
+import { movePayeeReviews } from "./subscriptions"
 import { checkList, checkName, found, InvalidInput } from "./validate"
 import type { Database } from "../db"
 import type { Actor, Page, Payee } from "@/shared/types"
@@ -156,6 +157,7 @@ export function deletePayees(actor: Actor, ids: number[]): void {
   db().transaction((tx) => {
     for (const payee of doomed) {
       tx.delete(payees).where(eq(payees.id, payee.id)).run()
+      movePayeeReviews(tx, payee.id, null)
       logChange(tx, actor, {
         action: "delete",
         entity: "payee",
@@ -181,6 +183,7 @@ export function mergePayees(
         .where(eq(transactions.payeeId, id))
         .run()
       tx.delete(payees).where(eq(payees.id, id)).run()
+      movePayeeReviews(tx, id, intoId)
     }
     logChange(tx, actor, {
       action: "update",

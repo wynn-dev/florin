@@ -60,7 +60,11 @@ export function PayeesSettings() {
   const [merging, setMerging] = useState(false)
 
   const invalidate = () =>
-    queryClient.invalidateQueries({ queryKey: ["payees"] })
+    Promise.all([
+      queryClient.invalidateQueries({ queryKey: ["payees"] }),
+      // Merging or deleting payees moves what Subscriptions reviews.
+      queryClient.invalidateQueries({ queryKey: ["subscriptions"] }),
+    ])
   const patch = useMutation({
     mutationFn: ({
       id,

@@ -2,7 +2,7 @@ import { useState } from "react"
 import { useQuery } from "@tanstack/react-query"
 import { ChevronDownIcon } from "lucide-react"
 import { toast } from "sonner"
-import { CADENCE, renewalsBetween, shortDate } from "./parts"
+import { CADENCE, currencyChoices, renewalsBetween, shortDate } from "./parts"
 import { useCreateSubscription, useUpdateSubscription } from "./queries"
 import { cadences } from "@/shared/subscriptions"
 import type {
@@ -174,18 +174,11 @@ function SubscriptionForm({
   const amountError =
     touched && (amount === null || amount === 0) ? "Enter an amount" : null
 
-  const currencies = [
-    ...new Set(
-      [
-        currency,
-        settings?.currency ?? "EUR",
-        ...(accounts ?? []).map((a) => a.currency),
-        "EUR",
-        "USD",
-        "GBP",
-      ].filter(Boolean)
-    ),
-  ]
+  const currencies = currencyChoices(
+    currency,
+    settings?.currency ?? "EUR",
+    (accounts ?? []).map((a) => a.currency)
+  )
 
   async function submit() {
     setTouched(true)

@@ -1,4 +1,14 @@
-import { and, between, eq, isNull, lt, not, notInArray, sql } from "drizzle-orm"
+import {
+  and,
+  between,
+  eq,
+  isNull,
+  like,
+  lt,
+  not,
+  notInArray,
+  sql,
+} from "drizzle-orm"
 import { db, schema } from "../db"
 import {
   normalizedName,
@@ -45,18 +55,28 @@ type Reader = Pick<Database, "select">
 
 type Row = typeof subscriptions.$inferSelect
 
+function shift(date: string, days: number): string {
+  return new Date(Date.parse(date) + days * 86_400_000)
+    .toISOString()
+    .slice(0, 10)
+}
+
 function project(
   { suggestionKey, ...row }: Row,
   date: string,
   match?: SubscriptionSuggestion
 ): Subscription {
   const charges = match?.currency === row.currency ? match.charges : []
-  // Don't forecast a charge again today after it's cleared. Keep rolling
-  // from the person's anchor, even when the bank posts on a different day.
-  const from =
-    charges[0]?.date === date && match?.cadence === row.cadence
-      ? new Date(Date.parse(date) + 86_400_000).toISOString().slice(0, 10)
-      : date
+  // Don't forecast an occurrence again once a charge has paid it, even when
+  // the bank posted it a day or two early. Keep rolling from the person's
+  // anchor, so a plan on the 31st stays there.
+  let from = date
+  const paid = charges[0]?.date
+  if (paid && match?.cadence === row.cadence) {
+    const slack = row.cadence === "weekly" ? 1 : 2
+    const due = nextRenewal(row.anchor, row.cadence, shift(paid, -slack))
+    if (due <= shift(paid, slack) && due >= date) from = shift(due, 1)
+  }
   return {
     ...row,
     nextRenewal: nextRenewal(row.anchor, row.cadence, from),
@@ -312,4 +332,53 @@ export function updateSubscription(
     })
     return project(row, date, match)
   })
+}
+
+/**
+ * Review keys name a payee by id, and SQLite reuses a deleted payee's id.
+ * When payees merge, carry their tracked and dismissed reviews over to the
+ * surviving payee, which now holds their charges; when one is deleted
+ * (`intoId` null), drop its reviews so an unrelated payee can't inherit them.
+ */
+export function movePayeeReviews(
+  tx: Pick<Database, "select" | "insert" | "update" | "delete">,
+  fromId: number,
+  intoId: number | null
+): void {
+  const prefix = `${fromId}:`
+  const rekey = (key: string) =>
+    intoId === null ? null : `${intoId}:${key.slice(prefix.length)}`
+  const tracked = tx
+    .select()
+    .from(subscriptions)
+    .where(like(subscriptions.suggestionKey, `${prefix}%`))
+    .all()
+  for (const row of tracked) {
+    const key = rekey(row.suggestionKey!)
+    // The surviving payee's own review wins; this one keeps its tracking.
+    const taken =
+      key !== null &&
+      tx
+        .select()
+        .from(subscriptions)
+        .where(eq(subscriptions.suggestionKey, key))
+        .get()
+    tx.update(subscriptions)
+      .set({ suggestionKey: taken ? null : key })
+      .where(eq(subscriptions.id, row.id))
+      .run()
+  }
+  const dismissed = tx
+    .delete(dismissedSubscriptions)
+    .where(like(dismissedSubscriptions.key, `${prefix}%`))
+    .returning()
+    .all()
+  for (const { key } of dismissed) {
+    const moved = rekey(key)
+    if (moved !== null)
+      tx.insert(dismissedSubscriptions)
+        .values({ key: moved })
+        .onConflictDoNothing()
+        .run()
+  }
 }
