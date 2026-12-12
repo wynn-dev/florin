@@ -3,11 +3,13 @@ import { Link, useRouterState } from "@tanstack/react-router"
 import {
   ArrowLeftRightIcon,
   ChartColumnIcon,
+  HistoryIcon,
   HouseIcon,
   MonitorIcon,
   MoonIcon,
   PiggyBankIcon,
   RefreshCwIcon,
+  SearchIcon,
   SettingsIcon,
   SunIcon,
   WalletIcon,
@@ -46,8 +48,10 @@ import {
   SidebarRail,
   useSidebar,
 } from "@/components/ui/sidebar"
+import { Kbd } from "@/components/ui/kbd"
 import { Spinner } from "@/components/ui/spinner"
 import { queries } from "@/lib/api"
+import { openPalette } from "@/lib/commands"
 import { formatMoney } from "@/lib/format"
 import { useTheme } from "@/lib/theme"
 import type { Theme } from "@/lib/theme"
@@ -55,7 +59,7 @@ import { cn } from "@/lib/utils"
 
 /** The five places, in the sidebar and the phone's bottom bar. */
 export const NAV = [
-  { to: "/", label: "Overview", icon: HouseIcon },
+  { to: "/", label: "Home", icon: HouseIcon },
   { to: "/transactions", label: "Transactions", icon: ArrowLeftRightIcon },
   { to: "/budget", label: "Budget", icon: PiggyBankIcon },
   { to: "/accounts", label: "Accounts", icon: WalletIcon },
@@ -87,7 +91,7 @@ export function openAccounts(accounts: Account[] | undefined): Account[] {
     )
 }
 
-/** Whether `pathname` is in the section `to` (Overview only on "/" and /activity). */
+/** Whether `pathname` is in the section `to` (Home only on "/" and /activity). */
 export function isActive(to: string, pathname: string): boolean {
   if (to === "/") return pathname === "/" || pathname.startsWith("/activity")
   return pathname === to || pathname.startsWith(`${to}/`)
@@ -99,35 +103,49 @@ export function AppSidebar() {
   const currency = useQuery(queries.settings()).data?.currency
 
   return (
-    <Sidebar collapsible="icon" variant="inset">
-      <SidebarHeader>
+    <Sidebar collapsible="icon" variant="sidebar">
+      <SidebarHeader className="gap-3 px-3 pt-4">
+        <Link
+          to="/"
+          className="flex h-8 items-center gap-2 rounded-sm px-1 outline-none focus-visible:ring-2 focus-visible:ring-sidebar-ring"
+        >
+          <span
+            aria-hidden
+            className="flex size-6 shrink-0 items-center justify-center rounded-[4px] bg-sidebar-primary font-display text-[15px] leading-none text-sidebar-primary-foreground italic"
+          >
+            ƒ
+          </span>
+          <span className="font-display text-[19px] font-semibold tracking-tight group-data-[collapsible=icon]:hidden">
+            florin
+          </span>
+        </Link>
         <SidebarMenu>
           <SidebarMenuItem>
-            <SidebarMenuButton asChild className="hover:bg-transparent">
-              <Link to="/">
-                <span
-                  aria-hidden
-                  className="-ml-0.5 flex size-5 shrink-0 items-center justify-center rounded-[5px] bg-sidebar-primary font-serif text-[13px] leading-none text-sidebar-primary-foreground italic"
-                >
-                  ƒ
-                </span>
-                <span className="text-[15px] font-semibold tracking-tight">
-                  florin
-                </span>
-              </Link>
+            <SidebarMenuButton
+              tooltip="Find or do… ⌘K"
+              onClick={() => openPalette()}
+              className="border border-sidebar-border bg-background text-muted-foreground group-data-[collapsible=icon]:border-transparent group-data-[collapsible=icon]:bg-transparent hover:bg-background hover:text-foreground"
+            >
+              <SearchIcon />
+              <span>Find or do…</span>
+              <Kbd className="ml-auto bg-transparent">⌘K</Kbd>
             </SidebarMenuButton>
           </SidebarMenuItem>
         </SidebarMenu>
       </SidebarHeader>
       <SidebarContent>
-        <SidebarGroup>
-          <SidebarMenu className="gap-0.5">
+        <SidebarGroup className="px-3">
+          <SidebarMenu className="gap-px">
             {NAV.map((item) => (
               <SidebarMenuItem key={item.to}>
                 <SidebarMenuButton
                   asChild
                   tooltip={item.label}
-                  isActive={isActive(item.to, pathname)}
+                  isActive={
+                    item.to === "/"
+                      ? pathname === "/"
+                      : isActive(item.to, pathname)
+                  }
                 >
                   <Link to={item.to}>
                     <item.icon />
@@ -135,12 +153,13 @@ export function AppSidebar() {
                   </Link>
                 </SidebarMenuButton>
                 {item.to === "/accounts" && accounts.length > 0 && (
-                  <SidebarMenuSub className="mr-0 gap-0 pr-0">
+                  <SidebarMenuSub className="mx-0 mr-0 ml-[1.0625rem] gap-0 border-sidebar-border py-0.5 pr-0 pl-2">
                     {accounts.map((a) => (
                       <SidebarMenuSubItem key={a.id}>
                         <SidebarMenuSubButton
                           asChild
                           isActive={pathname === `/accounts/${a.id}`}
+                          className="h-7 text-[13px]"
                         >
                           <Link
                             to="/accounts/$id"
@@ -149,7 +168,12 @@ export function AppSidebar() {
                             <span className="min-w-0 flex-1 truncate">
                               {a.name}
                             </span>
-                            <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
+                            <span
+                              className={cn(
+                                "shrink-0 text-xs text-muted-foreground tabular-nums",
+                                a.balance < 0 && "text-foreground/80"
+                              )}
+                            >
                               {formatMoney(a.balance, a.currency, {
                                 symbol: a.currency !== currency,
                               })}
@@ -165,9 +189,21 @@ export function AppSidebar() {
           </SidebarMenu>
         </SidebarGroup>
       </SidebarContent>
-      <SidebarFooter>
-        <SidebarMenu className="gap-0.5">
+      <SidebarFooter className="px-3 pb-3">
+        <SidebarMenu className="gap-px">
           <SyncLine />
+          <SidebarMenuItem>
+            <SidebarMenuButton
+              asChild
+              tooltip="Activity"
+              isActive={pathname.startsWith("/activity")}
+            >
+              <Link to="/activity">
+                <HistoryIcon />
+                <span>Activity</span>
+              </Link>
+            </SidebarMenuButton>
+          </SidebarMenuItem>
           <SidebarMenuItem>
             <SidebarMenuButton
               asChild
