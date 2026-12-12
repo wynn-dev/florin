@@ -386,9 +386,11 @@ to Tern, not directly to florin.
    Money and check the ledger before resubmitting an interrupted edit.
 
 Tern's Find opens the matching transaction, even if it's outside the newest
-page. It searches only the titles it can show: a manual payee, a category,
-“Transfer” or “Transaction”. It doesn't match notes, account names or imported
-payees. For the full ledger search, use Transactions inside Money. Here's an
+page. It matches payee names, bank-imported ones included, and the titles it
+shows: a manual payee, a category, “Transfer” or “Transaction”. A hit found by
+its payee alone shows the payee. It doesn't match notes, raw bank text or
+account names. For the full ledger search, use Transactions inside Money.
+Here's an
 older entry in a sample budget, with a mail draft still open:
 
 ![Editing the April 2009 Planning workshop transaction in Tern Money](docs/screenshots/tern-money.png)
