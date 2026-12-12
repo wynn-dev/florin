@@ -65,7 +65,10 @@ export function IbkrSettings() {
 export function IbkrLinkRow() {
   const [open, setOpen] = useState(false)
   return (
-    <div id="ibkr" className="scroll-mt-20 border-b last:border-b-0">
+    <div
+      id="ibkr"
+      className="scroll-mt-20 border-b border-rule last:border-b-0"
+    >
       <SettingsRow title="Interactive Brokers">
         <Aside>Flex report</Aside>
         <Button variant="outline" size="sm" onClick={() => setOpen(true)}>
@@ -238,7 +241,10 @@ function Connected({ status }: { status: IbkrStatus }) {
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction onClick={() => disconnect.mutate()}>
+            <AlertDialogAction
+              variant="destructive"
+              onClick={() => disconnect.mutate()}
+            >
               Disconnect
             </AlertDialogAction>
           </AlertDialogFooter>

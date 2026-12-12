@@ -52,9 +52,11 @@ export function LinkedRow({
   /** What the ⋯ button is for, for screen readers: the row's name. */
   label: string
 }) {
+  // Phone: the ⋯ beside the title, the fix under the words. Wider: one line,
+  // words · value · fix · ⋯.
   return (
-    <div className="flex min-h-14 flex-col gap-2 border-b py-3 last:border-b-0 sm:flex-row sm:items-center sm:gap-4">
-      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+    <div className="grid min-h-14 grid-cols-[minmax(0,1fr)_auto] items-start gap-y-2 border-b border-rule py-3 last:border-b-0 sm:grid-cols-[minmax(0,1fr)_auto_auto_auto] sm:items-center">
+      <div className="col-start-1 row-start-1 flex min-w-0 flex-col gap-0.5">
         <div className="flex min-w-0 items-baseline justify-between gap-3">
           <span className="min-w-0 truncate text-sm font-medium">{title}</span>
           {value && (
@@ -77,15 +79,19 @@ export function LinkedRow({
           </span>
         )}
       </div>
-      {(value || fix || menu) && (
-        <div className="flex shrink-0 items-center justify-end gap-2">
-          {value && (
-            <span className="hidden text-sm tabular-nums sm:inline">
-              {value}
-            </span>
-          )}
+      {value && (
+        <span className="hidden text-sm tabular-nums sm:col-start-2 sm:row-start-1 sm:ml-4 sm:block">
+          {value}
+        </span>
+      )}
+      {fix && (
+        <div className="col-span-2 row-start-2 flex justify-end sm:col-span-1 sm:col-start-3 sm:row-start-1 sm:ml-3">
           {fix}
-          {menu && <RowMenu label={label}>{menu}</RowMenu>}
+        </div>
+      )}
+      {menu && (
+        <div className="col-start-2 row-start-1 -mt-1 ml-3 sm:col-start-4 sm:mt-0 sm:ml-2">
+          <RowMenu label={label}>{menu}</RowMenu>
         </div>
       )}
     </div>

@@ -62,9 +62,7 @@ export function StepCard({
 }) {
   return (
     <div className="flex flex-col gap-8">
-      <h1 className="font-display text-3xl tracking-tight text-balance">
-        {title}
-      </h1>
+      <h1 className="text-headline text-balance">{title}</h1>
       {children}
       <div className="flex justify-end gap-2">{footer}</div>
     </div>
@@ -83,10 +81,8 @@ function Part({
 }) {
   return (
     <section className="flex flex-col gap-2">
-      <div className="flex items-baseline justify-between gap-4 border-b pb-2">
-        <h2 className="text-xs font-medium tracking-wider text-muted-foreground uppercase">
-          {title}
-        </h2>
+      <div className="flex items-baseline justify-between gap-4 border-b border-rule pb-2">
+        <h2 className="text-kicker">{title}</h2>
         {aside}
       </div>
       {children}
@@ -330,7 +326,7 @@ function AccountsPart() {
           {accounts.map((a) => (
             <li
               key={a.id}
-              className="flex h-10 items-center justify-between gap-4 border-b text-sm"
+              className="flex h-10 items-center justify-between gap-4 border-b border-rule text-sm"
             >
               <span className="truncate">{a.name}</span>
               <Money

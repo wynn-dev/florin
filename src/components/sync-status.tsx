@@ -320,7 +320,7 @@ function ConnectionRow({
   const label =
     c.action === "renew" ? "Renew" : c.problem ? "Retry" : "Sync now"
   return (
-    <li className="flex min-h-12 items-center gap-3 py-2 not-last:border-b">
+    <li className="flex min-h-12 items-center gap-3 py-2 not-last:border-b not-last:border-rule">
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
         <span className="truncate text-sm font-medium">{c.name}</span>
         <span

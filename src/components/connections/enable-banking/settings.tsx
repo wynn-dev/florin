@@ -279,7 +279,10 @@ function Banks({ status: s }: { status: EnableBankingStatus }) {
 export function EnableBankingLinkRow() {
   const [connecting, setConnecting] = useState(false)
   return (
-    <div id="enable-banking" className="scroll-mt-20 border-b last:border-b-0">
+    <div
+      id="enable-banking"
+      className="scroll-mt-20 border-b border-rule last:border-b-0"
+    >
       <SettingsRow title="Banks">
         <Aside>Enable Banking</Aside>
         <Button variant="outline" size="sm" onClick={() => setConnecting(true)}>
@@ -446,7 +449,10 @@ function LinkRow({ link }: { link: BankLink }) {
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction onClick={() => disconnect.mutate()}>
+            <AlertDialogAction
+              variant="destructive"
+              onClick={() => disconnect.mutate()}
+            >
               Disconnect
             </AlertDialogAction>
           </AlertDialogFooter>

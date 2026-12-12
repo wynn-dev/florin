@@ -66,7 +66,10 @@ export function SnapTradeSettings() {
 export function SnapTradeLinkRow() {
   const [open, setOpen] = useState(false)
   return (
-    <div id="snaptrade" className="scroll-mt-20 border-b last:border-b-0">
+    <div
+      id="snaptrade"
+      className="scroll-mt-20 border-b border-rule last:border-b-0"
+    >
       <SettingsRow title="Brokerage accounts">
         <Aside>SnapTrade</Aside>
         <Button variant="outline" size="sm" onClick={() => setOpen(true)}>
@@ -274,6 +277,7 @@ function Accounts({ status }: { status: SnapTradeStatus }) {
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
             <AlertDialogAction
+              variant="destructive"
               onClick={() => {
                 if (confirm?.kind === "unlink")
                   unlink.mutate(confirm.account.id, {

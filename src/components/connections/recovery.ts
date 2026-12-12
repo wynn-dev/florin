@@ -21,15 +21,20 @@ const settings = (provider: Provider, label: string): Recovery => ({
 
 /** The one step that fixes an IBKR report's error. */
 export function ibkrRecovery(error: string): Recovery {
-  if (/token/i.test(error)) return settings("ibkr", "Update token")
-  if (/flex query|query id|query's format|legacy|flex web service/i.test(error))
+  // Expired (1012), refused (1015) or IP-bound (1013): only a new token helps.
+  // Throttled and blocked mention the token too, but waiting is the fix.
+  if (/token has expired|accept this flex token|generate a token/i.test(error))
+    return settings("ibkr", "Update token")
+  // A query IBKR can't find (1014) or no longer serves (1010).
+  if (/find this flex query|legacy flex query/i.test(error))
     return settings("ibkr", "Fix query")
   return RETRY
 }
 
 /** The one step that fixes a SnapTrade sync's error. */
 export function snaptradeRecovery(error: string): Recovery {
-  if (/\bkeys?\b/i.test(error)) return settings("snaptrade", "Update keys")
+  if (/accept these keys/i.test(error))
+    return settings("snaptrade", "Update keys")
   // The brokerage's link is fixed in SnapTrade's own dashboard; florin syncs
   // again by itself afterwards, so the settings show how.
   if (/reconnect|no longer has|link to .* is broken/i.test(error))
