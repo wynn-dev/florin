@@ -358,6 +358,12 @@ export function applyRows(
       if (existing.status !== "pending") continue
       settled.add(existing.id)
       if (
+        existing.statusBeforeMatch &&
+        existing.transferId &&
+        row.status === "pending"
+      )
+        continue
+      if (
         row.status !== "pending" ||
         existing.amount !== row.amount ||
         existing.date !== row.date
@@ -366,7 +372,8 @@ export function applyRows(
         tx.update(transactions)
           .set({
             status: row.status,
-            pendingMatch: existing.pendingMatch && row.status === "pending",
+            statusBeforeMatch:
+              row.status === "pending" ? existing.statusBeforeMatch : null,
             amount: row.amount,
             date: row.date,
             bookedDate: row.bookedDate ?? null,
@@ -410,7 +417,7 @@ export function applyRows(
         tx.update(transactions)
           .set({
             importedId: booked.importedId,
-            pendingMatch: false,
+            statusBeforeMatch: null,
             status: "cleared",
             amount: booked.amount,
             date: booked.date,
@@ -423,15 +430,15 @@ export function applyRows(
         continue
       }
       const addedBy = creator(tx, p.id)
-      if (!addedBy && !p.pendingMatch) continue
-      if (p.pendingMatch || !addedBy?.startsWith("bank-sync")) {
+      if (!addedBy && !p.statusBeforeMatch) continue
+      if (p.statusBeforeMatch || !addedBy?.startsWith("bank-sync")) {
         tx.update(transactions)
           .set({
-            pendingMatch: false,
+            statusBeforeMatch: null,
             importedId: null,
             importedPayee: null,
             bookedDate: null,
-            status: "cleared",
+            status: p.statusBeforeMatch ?? "cleared",
           })
           .where(eq(transactions.id, p.id))
           .run()
@@ -475,7 +482,7 @@ export function applyRows(
         tx.update(transactions)
           .set({
             importedId: row.importedId,
-            pendingMatch: row.status === "pending",
+            statusBeforeMatch: row.status === "pending" ? m.status : null,
             importedPayee: row.payee || null,
             bookedDate: row.bookedDate ?? null,
             status: row.status,

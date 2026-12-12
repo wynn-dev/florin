@@ -109,9 +109,9 @@ export const transactions = sqliteTable(
   {
     id: integer().primaryKey({ autoIncrement: true }),
     historyAfter: integer("history_after").notNull().default(0),
-    pendingMatch: integer("pending_match", { mode: "boolean" })
-      .notNull()
-      .default(false),
+    statusBeforeMatch: text("status_before_match", {
+      enum: ["pending", "cleared"],
+    }),
     accountId: integer("account_id")
       .notNull()
       .references(() => accounts.id, { onDelete: "cascade" }),

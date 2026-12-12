@@ -100,32 +100,45 @@ test("one insert can reserve several IDs even after the highest row is gone", ()
   expect(second.id).toBeGreaterThan(first.id)
 })
 
-test("a dropped match clears a generated transfer leg even after restart", () => {
-  const accountId = account("Manual transfer")
-  const transferAccountId = account("Receiving")
-  const transfer = data.createTransaction("person", {
-    accountId,
-    transferAccountId,
-    date,
-    amount: -10000,
-  })
-  const mirror = data.getTransaction(transfer.transferId!)
-  const hold = {
-    date,
-    amount: 10000,
-    importedId: "pend:mirror",
-    payee: "Hold",
-    status: "pending" as const,
-    cancelled: false,
+test.each(["cleared", "pending"] as const)(
+  "a dropped match restores a %s generated transfer leg after restart",
+  (status) => {
+    const accountId = account(`Manual transfer ${status}`)
+    const transferAccountId = account(`Receiving ${status}`)
+    const transfer = data.createTransaction("mcp:Test", {
+      accountId,
+      transferAccountId,
+      status,
+      date,
+      amount: -10000,
+    })
+    const mirror = data.getTransaction(transfer.transferId!)
+    const hold = {
+      date,
+      amount: 10000,
+      importedId: "er:mirror",
+      payee: "Hold",
+      status: "pending" as const,
+      cancelled: false,
+    }
+    expect(applyRows(bank, transferAccountId, [hold], null).matched).toBe(1)
+    expect(data.getAccount(transferAccountId).clearedBalance).toBe(0)
+    if (status === "cleared")
+      applyRows(
+        bank,
+        transferAccountId,
+        [{ ...hold, amount: 11000, date: "2026-12-02" }],
+        null
+      )
+    closeDatabase()
+    expect(applyRows(bank, transferAccountId, [], null).removed).toBe(0)
+    expect(data.getTransaction(mirror.id)).toEqual(mirror)
+    expect(data.getTransaction(transfer.id)).toEqual(transfer)
+    expect(data.getAccount(transferAccountId).clearedBalance).toBe(
+      status === "pending" ? 0 : 10000
+    )
   }
-  expect(applyRows(bank, transferAccountId, [hold], null).matched).toBe(1)
-  expect(data.getAccount(transferAccountId).clearedBalance).toBe(0)
-  closeDatabase()
-  expect(applyRows(bank, transferAccountId, [], null).removed).toBe(0)
-  expect(data.getTransaction(mirror.id)).toEqual(mirror)
-  expect(data.getTransaction(transfer.id)).toEqual(transfer)
-  expect(data.getAccount(transferAccountId).clearedBalance).toBe(10000)
-})
+)
 
 test("delete refuses the whole selection if Undo cannot recreate an old imbalance", () => {
   const accountId = account("Legacy transfer")

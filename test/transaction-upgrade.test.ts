@@ -34,22 +34,66 @@ function legacyLedger() {
   return new DatabaseSync(databasePath())
 }
 
-test("one unrelated update cannot both remove and replace a pending bank row", () => {
+test.each([
+  "single edit",
+  "two edits",
+  "edit and purchase",
+  "bank booking and import",
+  "edits to an older purchase",
+])("a pending bank row survives unrelated activity: %s", (scenario) => {
   const old = legacyLedger()
+  const hold = scenario === "edits to an older purchase" ? 2 : 1
+  const purchase = 3 - hold
   old.exec(`
     INSERT INTO accounts (name, type, currency, on_budget) VALUES ('Current', 'checking', 'EUR', 1);
-    INSERT INTO transactions (account_id, date, amount, imported_id, status) VALUES
-      (1, '${date}', -5000, 'pend:hold', 'pending'), (1, '${date}', -100, NULL, 'cleared');
+    INSERT INTO transactions (id, account_id, date, amount, imported_id, status) VALUES
+      (${hold}, 1, '${date}', -5000, 'pend:hold', 'pending'), (${purchase}, 1, '${date}', -100, NULL, 'cleared');
     INSERT INTO changes (batch, actor, action, entity, entity_id, summary) VALUES
       (1, 'person', 'create', 'account', 1, 'Current'),
-      (2, '${actor}', 'create', 'transaction', 1, 'Hold'),
-      (3, 'person', 'create', 'transaction', 2, 'Purchase'),
-      (4, 'person', 'update', 'transaction', 2, 'Memo');
+      (2, '${hold === 1 ? actor : "person"}', 'create', 'transaction', 1, 'First'),
+      (3, '${hold === 2 ? actor : "person"}', 'create', 'transaction', 2, 'Second'),
+      (4, 'person', 'update', 'transaction', ${purchase}, 'Memo');
+  `)
+  if (scenario === "bank booking and import")
+    old.exec(
+      `UPDATE changes SET actor = '${actor}', entity_id = NULL, summary = 'Booked' WHERE id = 4`
+    )
+  const extra =
+    scenario === "edit and purchase" || scenario === "bank booking and import"
+  if (extra)
+    old.exec(`
+    INSERT INTO transactions (account_id, date, amount) VALUES (1, '${date}', -300);
+    INSERT INTO changes (batch, actor, action, entity, entity_id, summary) VALUES
+      (5, '${scenario === "edit and purchase" ? "person" : actor}', 'create', 'transaction', 3, 'Purchase');
+  `)
+  else if (scenario !== "single edit")
+    old.exec(`
+    INSERT INTO changes (batch, actor, action, entity, entity_id, summary) VALUES
+      (5, 'person', 'update', 'transaction', ${purchase}, 'New memo');
   `)
   old.close()
-  expect(data.getActivityEntry(2).transactions).toBe(1)
+  expect(data.getActivityEntry(hold + 1).transactions).toBe(1)
   expect(applyRows(actor, 1, [], null).removed).toBe(1)
-  expect(data.getAccount(1).balance).toBe(-100)
+  expect(data.getAccount(1).balance).toBe(extra ? -400 : -100)
+})
+
+test("an unlogged lower leg can still release and replace a higher transaction", () => {
+  const old = legacyLedger()
+  old.exec(`
+    INSERT INTO accounts (name, type, currency, on_budget) VALUES
+      ('Current', 'checking', 'EUR', 1), ('Other', 'checking', 'EUR', 1);
+    INSERT INTO transactions (account_id, date, amount, transfer_id) VALUES
+      (1, '${date}', -100, 2), (2, '${date}', 100, 1);
+    INSERT INTO changes (batch, actor, action, entity, entity_id, summary) VALUES
+      (1, 'person', 'create', 'account', 1, 'Opening balance'),
+      (2, 'person', 'create', 'transaction', 2, 'Old deposit'),
+      (3, 'person', 'update', 'transaction', 1, 'Removed counterpart'),
+      (4, 'person', 'update', 'transaction', 1, 'New mirror');
+  `)
+  old.close()
+  expect(data.getActivityEntry(2).transactions).toBe(0)
+  for (const id of [1, 2])
+    expect(data.transactionHistory(id).map((line) => line.id)).toEqual([3, 4])
 })
 
 test("MCP activity only exposes live transaction IDs after legacy reuse", () => {

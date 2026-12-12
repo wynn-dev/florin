@@ -866,11 +866,11 @@
     },
     {
       "table": "transactions",
-      "name": "pending_match",
-      "type": "integer",
-      "notNull": true,
+      "name": "status_before_match",
+      "type": "text",
+      "notNull": false,
       "autoincrement": false,
-      "default": "false",
+      "default": null,
       "generated": null,
       "entityType": "columns"
     },
