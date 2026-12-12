@@ -1,96 +1,31 @@
-import { useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { useQuery } from "@tanstack/react-query"
-import { Link, useNavigate } from "@tanstack/react-router"
-import { AssignedCell, AvailablePillText, Figure, SpentLink } from "./cells"
-import { CoverButton } from "./month-parts"
-import { MoveMoney } from "./move-money"
+import { Link } from "@tanstack/react-router"
+import { Money } from "@/components/money"
+import { ArrowRightIcon } from "lucide-react"
 import { budgetQueries } from "./queries"
+import { carry, entries } from "./planning"
+import { MoveBudget } from "./move-money-dialog"
 import type { BudgetCategoryDetail } from "@/shared/budget"
 import type { BudgetCategory, BudgetMonth } from "@/shared/types"
+import { queries } from "@/lib/api"
+import { cn } from "@/lib/utils"
 import {
   addMonths,
   formatDate,
   formatDateTime,
   formatMoney,
   formatMonth,
+  formatMonthShort,
 } from "@/lib/format"
-import { Bars } from "@/components/charts"
 import { sourceName } from "@/components/source-label"
-import { SkeletonChart } from "@/components/states"
+import { QueryState, SkeletonChart } from "@/components/states"
 import { Button } from "@/components/ui/button"
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from "@/components/ui/popover"
 import {
   Tooltip,
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip"
-
-/**
- * The month's totals, shown when no category is selected: money in, planned,
- * spent, and when not zero what was left from last month, what went over
- * last month (it came out of the money not planned yet) and what is over
- * plan now, with Cover what went over.
- */
-export function MonthSummary({
-  month,
-  currency,
-}: {
-  month: BudgetMonth
-  currency: string
-}) {
-  const carried = month.available - month.budgeted - month.activity
-  return (
-    <section className="flex flex-col gap-2">
-      <h2 className="text-sm font-medium">{formatMonth(month.month)}</h2>
-      <dl className="flex flex-col">
-        <Figure label="Money in">{formatMoney(month.income, currency)}</Figure>
-        <Figure label="Planned">{formatMoney(month.budgeted, currency)}</Figure>
-        <Figure label="Spent">
-          {formatMoney(0 - month.activity, currency)}
-        </Figure>
-        {carried !== 0 && (
-          <Figure label="Left from last month">
-            {formatMoney(carried, currency)}
-          </Figure>
-        )}
-        {month.lastMonthOverspent > 0 && (
-          <Figure label="Went over last month">
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <span>{formatMoney(month.lastMonthOverspent, currency)}</span>
-              </TooltipTrigger>
-              <TooltipContent>
-                Came out of the money not planned yet
-              </TooltipContent>
-            </Tooltip>
-          </Figure>
-        )}
-        {month.overspent > 0 && (
-          <Figure label="Over plan">
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <span className="text-negative">
-                  {formatMoney(month.overspent, currency)}
-                </span>
-              </TooltipTrigger>
-              <TooltipContent>
-                Cover it this month, or it comes out of the money not planned
-                yet in {formatMonth(addMonths(month.month, 1))}
-              </TooltipContent>
-            </Tooltip>
-          </Figure>
-        )}
-      </dl>
-      {month.overspent > 0 && (
-        <CoverButton month={month} currency={currency} className="self-start" />
-      )}
-    </section>
-  )
-}
 
 /**
  * "Claude Desktop planned €400.00", "You moved CHF 40.00 to Groceries", from
@@ -134,9 +69,9 @@ export function LastChange({
   if (!detail) return <div className="h-5" />
   const change = detail.lastChange
   if (!change)
-    return <p className="text-sm text-muted-foreground">No changes yet</p>
+    return <p className="text-[13px] text-muted-foreground">No changes yet</p>
   return (
-    <p className="text-sm text-muted-foreground">
+    <p className="text-[13px] text-muted-foreground">
       <Link
         to="/activity"
         search={{ entry: change.entry }}
@@ -157,35 +92,75 @@ export function LastChange({
   )
 }
 
-/** Twelve months of spending, this month in ink; clicking a bar opens that month. */
-export function SpendingHistory({
+/** Each column is a real link. Credits extend below zero; months before the
+ * first entry are gaps, not evidence that the category used nothing. */
+function SpendingHistory({
   detail,
   month,
   currency,
 }: {
-  detail: BudgetCategoryDetail | undefined
-  month: string
+  detail: BudgetCategoryDetail
+  month: BudgetMonth
   currency: string
 }) {
-  const navigate = useNavigate()
-  if (!detail) return <SkeletonChart height={160} />
+  const [hover, setHover] = useState<string>()
+  const history = detail.history.filter(
+    (row) => month.firstMonth && row.month >= month.firstMonth
+  )
+  const active = history.find((row) => row.month === hover) ?? history.at(-1)
+  if (!active || history.length < 2) return null
+  const max = Math.max(0, ...history.map((r) => r.spent))
+  const min = Math.min(0, ...history.map((r) => r.spent))
+  const span = max - min || 1
+  const baseline = (max / span) * 100
   return (
-    <Bars
-      data={detail.history}
-      category="month"
-      series={[{ key: "spent", label: "Spent" }]}
-      currency={currency}
-      height={160}
-      highlight={(row) => row.month === month}
-      tooltipLabel={(m) => formatMonth(String(m))}
-      onBarClick={(row) =>
-        void navigate({ to: "/budget/$month", params: { month: row.month } })
-      }
-    />
+    <div className="min-w-0 space-y-2">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-3 text-[13px] text-muted-foreground">
+        <span>{formatMonth(active.month)} · Net used</span>
+        <strong className="text-sm font-medium text-foreground tabular-nums">
+          <Money cents={active.spent} currency={currency} />
+        </strong>
+      </div>
+      <div className="flex" onMouseLeave={() => setHover(undefined)}>
+        {history.map(({ month: m, spent }) => (
+          <Link
+            key={m}
+            to="/budget/$month"
+            resetScroll={false}
+            params={{ month: m }}
+            search={{ categoryId: detail.categoryId }}
+            aria-label={`${formatMonth(m)}: ${formatMoney(spent, currency)} net used`}
+            aria-current={month.month === m ? "date" : undefined}
+            onMouseEnter={() => setHover(m)}
+            onFocus={() => setHover(m)}
+            onBlur={() => setHover(undefined)}
+            className="flex min-w-0 flex-1 flex-col items-center gap-1 pb-1 text-[10px] text-muted-foreground hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <span className="relative h-20 w-3/5 max-w-7">
+              <span
+                className={cn(
+                  "absolute inset-x-0 min-h-px",
+                  active.month === m ? "bg-chart-ink" : "bg-chart-muted"
+                )}
+                style={{
+                  top: `${baseline - (Math.max(spent, 0) / span) * 100}%`,
+                  height: `${(Math.abs(spent) / span) * 100}%`,
+                }}
+              />
+            </span>
+            <span>
+              <span className="@3xl:hidden">
+                {formatMonthShort(m).slice(0, 1)}
+              </span>
+              <span className="hidden @3xl:inline">{formatMonthShort(m)}</span>
+            </span>
+          </Link>
+        ))}
+      </div>
+    </div>
   )
 }
 
-/** A selected category: Planned, Spent and Left, Last change, 12 months of spending and Move money. */
 export function CategoryInspector({
   month,
   category,
@@ -195,64 +170,139 @@ export function CategoryInspector({
   category: BudgetCategory
   currency: string
 }) {
+  const ref = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    // Route scroll restoration can run after mount on a month change.
+    const frame = requestAnimationFrame(() =>
+      ref.current?.scrollIntoView({ block: "nearest" })
+    )
+    return () => cancelAnimationFrame(frame)
+  }, [])
   const detail = useQuery(budgetQueries.category(month.month, category.id))
-  const [moving, setMoving] = useState(false)
+  const previous = addMonths(month.month, -1)
+  const comparable = !!month.firstMonth && month.firstMonth <= previous
+  const prior = useQuery({ ...queries.budget(previous), enabled: comparable })
+  const last = comparable
+    ? prior.data?.groups
+        .flatMap((g) => g.categories)
+        .find((c) => c.id === category.id)
+    : undefined
+  const money = (n: number) => (
+    <Money cents={n} currency={currency} className="whitespace-normal" />
+  )
+  const figures = (row: BudgetCategory) => [
+    carry(row),
+    row.budgeted,
+    0 - row.activity,
+    row.available,
+  ]
   return (
-    <section className="flex flex-col gap-4">
-      <div className="flex flex-col gap-1">
-        <h2 className="truncate text-sm font-medium">{category.name}</h2>
-        <LastChange detail={detail.data} month={month.month} />
+    <div
+      ref={ref}
+      className="grid scroll-mt-24 scroll-mb-24 gap-x-10 gap-y-4 border-b border-rule bg-ink/5 px-3 py-4 text-sm @2xl:grid-cols-2 @2xl:px-6 @2xl:py-5"
+    >
+      <div className="min-w-0 space-y-3">
+        <h3 className="text-title wrap-anywhere">
+          {category.name}
+          {month.goal && (
+            <span className="font-normal text-muted-foreground">
+              {" "}
+              · {category.outsideGoal ? "Outside goal" : "In goal"}
+            </span>
+          )}
+        </h3>
+        <table className="w-full text-right wrap-anywhere tabular-nums">
+          <thead className="text-[13px] text-muted-foreground">
+            <tr>
+              <th />
+              <th className="font-normal">
+                {last && (
+                  <Link
+                    to="/budget/$month"
+                    resetScroll={false}
+                    params={{ month: previous }}
+                    search={{ categoryId: category.id }}
+                    className="underline underline-offset-4"
+                  >
+                    {formatMonthShort(previous)}
+                  </Link>
+                )}
+              </th>
+              <th className="font-normal">{formatMonthShort(month.month)}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {["Carried in", "Planned", "Net used", "Left"].map((label, i) => (
+              <tr key={label} className={cn(i === 3 && "border-t font-medium")}>
+                <th className="py-1 text-left font-normal text-muted-foreground">
+                  {label}
+                </th>
+                <td className="text-muted-foreground">
+                  {last &&
+                    (i === 2 ? (
+                      <Link
+                        to="/transactions"
+                        className="drill"
+                        search={entries(previous, category.id)}
+                      >
+                        {money(figures(last)[i])}
+                      </Link>
+                    ) : (
+                      money(figures(last)[i])
+                    ))}
+                </td>
+                <td>
+                  {i === 2 ? (
+                    <Link
+                      to="/transactions"
+                      className="drill"
+                      search={entries(month.month, category.id)}
+                    >
+                      {money(figures(category)[i])}
+                    </Link>
+                  ) : (
+                    money(figures(category)[i])
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        {comparable && prior.isError && (
+          <button
+            className="text-xs underline"
+            onClick={() => void prior.refetch()}
+          >
+            Retry previous month
+          </button>
+        )}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <Link
+            to="/transactions"
+            search={entries(month.month, category.id)}
+            className="inline-flex min-h-11 drill items-center gap-1 text-[13px] text-muted-foreground hover:text-foreground md:min-h-9"
+          >
+            View entries <ArrowRightIcon className="size-3.5" />
+          </Link>
+          <MoveBudget category={category}>
+            <Button variant="outline" className="h-11 md:h-9">
+              {category.available < 0 ? "Cover shortfall" : "Move budget"}
+            </Button>
+          </MoveBudget>
+        </div>
       </div>
-      <dl className="flex flex-col">
-        <Figure label="Planned">
-          <AssignedCell
-            month={month.month}
-            category={category}
-            currency={currency}
-            symbol
-            className="-mr-2 w-28"
-          />
-        </Figure>
-        <Figure label="Spent">
-          <SpentLink
-            month={month.month}
-            category={category}
-            currency={currency}
-            symbol
-          />
-        </Figure>
-        <Figure label="Left">
-          <AvailablePillText
-            available={category.available}
-            currency={currency}
-            className="-mr-2"
-          />
-        </Figure>
-      </dl>
-      <SpendingHistory
-        detail={detail.data}
-        month={month.month}
-        currency={currency}
-      />
-      <Popover open={moving} onOpenChange={setMoving}>
-        <PopoverTrigger asChild>
-          <Button variant="outline" className="self-start">
-            Move money
-          </Button>
-        </PopoverTrigger>
-        <PopoverContent
-          align="start"
-          className="w-80 gap-0 p-0"
-          onOpenAutoFocus={(e) => e.preventDefault()}
-        >
-          <MoveMoney
-            month={month}
-            category={category}
-            currency={currency}
-            onDone={() => setMoving(false)}
-          />
-        </PopoverContent>
-      </Popover>
-    </section>
+      <QueryState
+        query={detail}
+        skeleton={<SkeletonChart height={160} />}
+        error="Couldn't load history."
+      >
+        {(data) => (
+          <div className="flex min-w-0 flex-col justify-center gap-4 wrap-anywhere">
+            <SpendingHistory detail={data} month={month} currency={currency} />
+            <LastChange detail={data} month={month.month} />
+          </div>
+        )}
+      </QueryState>
+    </div>
   )
 }
