@@ -39,9 +39,9 @@ const GO_KEYS: Record<string, string> = {
 
 /** Whether a key press belongs to a field or an open dialog, not the app. */
 function typingOrModal(e: KeyboardEvent): boolean {
-  const el = e.target as HTMLElement | null
+  const el = e.target
   if (
-    el &&
+    el instanceof HTMLElement &&
     (el.isContentEditable ||
       ["INPUT", "TEXTAREA", "SELECT"].includes(el.tagName) ||
       el.closest("[role=dialog],[role=menu],[role=listbox]"))
