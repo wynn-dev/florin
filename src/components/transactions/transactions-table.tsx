@@ -239,7 +239,7 @@ export function TransactionsTable({
   } else {
     body = (
       <>
-        <div className="flex min-h-11 flex-wrap items-center justify-between gap-x-4 gap-y-1 border-b border-foreground/60 py-1 text-sm tabular-nums">
+        <div className="flex min-h-11 flex-wrap items-center justify-between gap-x-4 gap-y-1 border-b border-rule py-1 text-sm tabular-nums">
           <div className="flex flex-wrap items-center gap-2">
             <span>
               {formatQuantity(count)} {count === 1 ? "entry" : "entries"}
@@ -256,7 +256,7 @@ export function TransactionsTable({
                   Review {pending.length} <ArrowRightIcon />
                 </Button>
               ) : (
-                <span className="text-positive">
+                <span className="text-ink">
                   {list.hasNextPage ? "Page reviewed" : "Reviewed"}
                 </span>
               ))}
@@ -268,11 +268,15 @@ export function TransactionsTable({
             {list.isFetching && <Spinner className="size-3" />}
           </div>
           <div className="flex flex-wrap items-baseline gap-x-3 text-muted-foreground">
-            {sums.length > 0 && <span className="text-xs">Net</span>}
+            {sums.length > 0 && <span className="text-kicker">Net</span>}
             {sums.map((s) => (
-              <span key={s.currency} className="font-medium text-foreground">
-                {formatMoney(s.amount, s.currency, { signed: true })}
-              </span>
+              <Money
+                key={s.currency}
+                cents={s.amount}
+                currency={s.currency}
+                signed
+                className="font-medium text-foreground md:text-figure"
+              />
             ))}
           </div>
         </div>
@@ -280,7 +284,11 @@ export function TransactionsTable({
           {compact ? (
             <PhoneList {...rowProps} />
           ) : (
-            <DesktopTable {...rowProps} onSelect={setSelected} />
+            <DesktopTable
+              {...rowProps}
+              columnCurrency={sums.length === 1 ? sums[0].currency : undefined}
+              onSelect={setSelected}
+            />
           )}
         </div>
         {list.isError && (
@@ -366,7 +374,7 @@ function TableSkeleton() {
     <div aria-hidden className="flex flex-col">
       <div className="h-9 border-b" />
       {Array.from({ length: 12 }, (_, i) => (
-        <div key={i} className="flex h-13 items-center gap-6 border-b px-2">
+        <div key={i} className="flex h-10 items-center gap-6 border-b px-2">
           <Skeleton className="h-3.5 w-12" />
           <Skeleton
             className="h-3.5"
@@ -394,7 +402,7 @@ type RowProps = {
   loadMore: () => void
 }
 
-const ROW = 52
+const ROW = 40
 function DesktopTable({
   rows,
   accounts,
@@ -403,12 +411,16 @@ function DesktopTable({
   dimCategorised,
   selected,
   onSelect,
+  columnCurrency,
   toggle,
   onCategorise,
   onOpen,
   onDelete,
   loadMore,
-}: RowProps & { onSelect: (next: Set<number>) => void }) {
+}: RowProps & {
+  columnCurrency?: string
+  onSelect: (next: Set<number>) => void
+}) {
   const ref = useRef<HTMLTableElement>(null)
   const [offset, setOffset] = useState(0)
   useLayoutEffect(() => {
@@ -456,7 +468,7 @@ function DesktopTable({
           <col className="w-9" />
         </colgroup>
         <thead className="sticky top-0 z-10 bg-background">
-          <tr className="h-9 text-left text-xs text-muted-foreground [&>th]:font-normal">
+          <tr className="h-9 text-left [&>th]:text-kicker">
             <th>
               <Checkbox
                 aria-label={`Select all ${rows.length} loaded entries`}
@@ -473,7 +485,9 @@ function DesktopTable({
             <th>Payee</th>
             <th>Category</th>
             {showAccount && <th className="hidden @3xl:table-cell">Account</th>}
-            <th className="text-right">Amount</th>
+            <th className="text-right">
+              Amount{columnCurrency && ` · ${columnCurrency}`}
+            </th>
             {showBalance && <th className="text-right">Balance</th>}
             <th />
           </tr>
@@ -501,8 +515,8 @@ function DesktopTable({
                   onOpen(t)
                 }}
                 className={cn(
-                  "group h-13 cursor-pointer hover:bg-muted/60 data-[selected=true]:bg-muted",
-                  first && "[&>td]:shadow-[inset_0_1px_0_var(--border)]",
+                  "group h-10 cursor-pointer hover:bg-muted/60 data-[selected=true]:bg-ink/8",
+                  first && "[&>td]:shadow-[inset_0_1px_0_var(--rule)]",
                   dimCategorised &&
                     t.categoryId !== null &&
                     "text-muted-foreground"
@@ -527,7 +541,7 @@ function DesktopTable({
                       first ? "flex items-baseline gap-1.5" : "sr-only"
                     }
                   >
-                    <span className="font-heading text-lg font-medium tracking-tight text-foreground">
+                    <span className="font-display text-xl font-medium tracking-tight text-foreground">
                       {t.date.slice(8)}
                     </span>
                     <span className="text-xs">
@@ -554,7 +568,7 @@ function DesktopTable({
                     >
                       {name}
                     </TruncatedText>
-                    <TruncatedText className="text-xs text-muted-foreground empty:hidden">
+                    <TruncatedText className="text-[13px] leading-4 text-muted-foreground empty:hidden">
                       {pending && "Pending"}
                       {pending && t.notes && " · "}
                       {t.notes}
@@ -585,6 +599,7 @@ function DesktopTable({
                     <Money
                       cents={t.amount}
                       currency={currency}
+                      symbol={currency !== columnCurrency}
                       signed
                       className={cn(
                         "font-medium",
@@ -599,6 +614,7 @@ function DesktopTable({
                       <Money
                         cents={t.balance}
                         currency={currency}
+                        symbol={currency !== columnCurrency}
                         className="text-muted-foreground"
                       />
                     )}
@@ -709,7 +725,7 @@ function BulkBar({
     <div
       role="toolbar"
       aria-label="Selected transactions"
-      className="fixed bottom-[calc(4.5rem+env(safe-area-inset-bottom))] left-1/2 z-40 flex w-max max-w-[calc(100%-1rem)] -translate-x-1/2 flex-wrap items-center justify-center gap-1 rounded-xl border bg-popover p-1 text-sm text-popover-foreground shadow-lg md:bottom-6"
+      className="fixed bottom-[calc(4.5rem+env(safe-area-inset-bottom))] left-1/2 z-40 flex w-max max-w-[calc(100%-1rem)] -translate-x-1/2 flex-wrap items-center justify-center gap-1 rounded-md border bg-popover p-1 text-sm text-popover-foreground shadow-lg md:bottom-6"
     >
       <span className="px-2 tabular-nums" aria-live="polite">
         {count} selected
@@ -814,7 +830,7 @@ function PhoneList({
     <div className="flex flex-col">
       {days.map((day) => (
         <section key={day.date}>
-          <h3 className="sticky top-0 z-10 border-b bg-background py-2 text-[13px] font-medium tabular-nums">
+          <h3 className="sticky top-0 z-10 border-b border-rule bg-background py-2 text-kicker tabular-nums">
             {formatDayHeading(day.date)}
           </h3>
           {day.rows.map((t) => {
@@ -825,7 +841,7 @@ function PhoneList({
                 key={t.id}
                 className={cn(
                   "flex items-center gap-2 py-1 text-sm",
-                  selected.has(t.id) && "bg-muted",
+                  selected.has(t.id) && "bg-ink/8",
                   dimCategorised &&
                     t.categoryId !== null &&
                     "text-muted-foreground"
@@ -848,7 +864,7 @@ function PhoneList({
                       <Money cents={t.amount} signed currency={currency} />
                     )}
                   </button>
-                  <div className="flex h-9 items-center justify-between gap-2 text-xs text-muted-foreground">
+                  <div className="flex h-9 items-center justify-between gap-2 text-[13px] text-muted-foreground">
                     <div className="min-w-0 flex-1 [&>button]:text-[13px]">
                       <CategoryCell
                         t={t}

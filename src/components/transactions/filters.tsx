@@ -1,7 +1,8 @@
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { useQuery } from "@tanstack/react-query"
 import { ChevronDownIcon, SearchIcon, XIcon } from "lucide-react"
 import { cn } from "@/lib/utils"
+import { useCommand } from "@/lib/commands"
 import { api, queries } from "@/lib/api"
 import { formatDayTime, today } from "@/lib/format"
 import { sourceName } from "@/components/source-label"
@@ -66,7 +67,7 @@ export function TransactionFilters({
         <Button
           variant={uncategorized ? "secondary" : "ghost"}
           aria-pressed={!!uncategorized}
-          className="order-1 gap-1.5 px-2 font-normal md:order-4 md:ml-auto"
+          className="order-1 gap-1.5 px-2 font-normal aria-pressed:text-ink md:order-4 md:ml-auto"
           onClick={() =>
             set({
               uncategorized: uncategorized ? undefined : true,
@@ -168,7 +169,7 @@ function WithClear({
       className={cn(
         "inline-flex max-w-full items-center rounded-md",
         active &&
-          "bg-muted pr-1 [&>button:first-child]:pr-1 [&>button:first-child>svg]:hidden"
+          "bg-ink/8 pr-1 text-ink [&>button:first-child]:pr-1 [&>button:first-child]:text-ink [&>button:first-child>svg]:hidden"
       )}
     >
       {children}
@@ -194,6 +195,11 @@ function SearchField({
   value: string
   onChange: (value: string) => void
 }) {
+  const input = useRef<HTMLInputElement>(null)
+  useCommand("focus-search", () => {
+    input.current?.focus()
+    input.current?.select()
+  })
   const [text, setText] = useState(value)
   const [sent, setSent] = useState(value)
   // A value from outside (Clear, back button) replaces what's typed.
@@ -216,8 +222,9 @@ function SearchField({
         <SearchIcon />
       </InputGroupAddon>
       <InputGroupInput
+        ref={input}
         type="search"
-        placeholder="Search"
+        placeholder="Search entries"
         aria-label="Search transactions"
         value={text}
         onChange={(e) => setText(e.target.value)}
@@ -229,6 +236,13 @@ function SearchField({
         }}
         className="[&::-webkit-search-cancel-button]:hidden"
       />
+      {!text && (
+        <InputGroupAddon align="inline-end" className="hidden md:flex">
+          <kbd aria-hidden className="font-sans text-xs">
+            /
+          </kbd>
+        </InputGroupAddon>
+      )}
       {text && (
         <InputGroupAddon align="inline-end">
           <InputGroupButton
@@ -546,7 +560,7 @@ function Chip({
   onRemove: () => void
 }) {
   return (
-    <span className="inline-flex h-8 max-w-full items-center gap-1 rounded-md bg-muted pr-1 pl-3 text-sm">
+    <span className="inline-flex h-8 max-w-full items-center gap-1 rounded-md bg-ink/8 pr-1 pl-3 text-sm text-ink">
       <span className="truncate">{children}</span>
       <Button
         variant="ghost"

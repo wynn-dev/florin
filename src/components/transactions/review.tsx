@@ -82,7 +82,7 @@ export function Review({
         </DialogTitle>
         <div className="h-0.5 shrink-0 bg-muted">
           <div
-            className="h-full bg-foreground"
+            className="h-full bg-ink"
             style={{ width: `${(index / queue.length) * 100}%` }}
           />
         </div>
@@ -92,7 +92,7 @@ export function Review({
               aria-live="polite"
               className="flex h-28 shrink-0 flex-col gap-1 overflow-y-auto px-5 py-3"
             >
-              <div className="flex shrink-0 items-baseline justify-between gap-3 text-lg font-medium tracking-tight sm:text-xl">
+              <div className="flex shrink-0 items-baseline justify-between gap-3 text-lg font-medium tracking-tight sm:text-figure">
                 <span className="truncate" title={payeeText(t)}>
                   {payeeText(t) || "No payee"}
                 </span>
@@ -125,7 +125,7 @@ export function Review({
           </DialogDescription>
         ) : (
           <div className="flex flex-col items-center gap-3 py-12" role="status">
-            <CheckIcon className="size-6 text-positive" />
+            <CheckIcon className="size-6 text-ink" />
             <DialogDescription className="text-base text-foreground">
               {done.length} categorised
               {index > done.length && ` · ${index - done.length} skipped`}
@@ -137,7 +137,7 @@ export function Review({
             Couldn’t save. {update.error.message}
           </p>
         )}
-        <div className="flex shrink-0 items-center gap-2 border-t px-3 py-2 max-md:[&>button]:h-10">
+        <div className="flex shrink-0 items-center gap-2 border-t border-rule px-3 py-2 max-md:[&>button]:h-10">
           {last && (
             <Button
               variant="ghost"

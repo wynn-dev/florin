@@ -1,5 +1,5 @@
 import { useState } from "react"
-import { PlusIcon } from "lucide-react"
+import { FileUpIcon, PlusIcon } from "lucide-react"
 import { createFileRoute } from "@tanstack/react-router"
 import { queries } from "@/lib/api"
 import { useCommand } from "@/lib/commands"
@@ -35,12 +35,24 @@ function Transactions() {
   return (
     <Page
       title="Transactions"
+      width="wide"
       actions={
         <>
-          <Button variant="ghost" onClick={() => setImporting(true)}>
-            Import
+          <Button
+            variant="ghost"
+            size="sm"
+            className="max-md:size-9"
+            aria-label="Import CSV"
+            onClick={() => setImporting(true)}
+          >
+            <FileUpIcon className="md:hidden" />
+            <span className="hidden md:inline">Import CSV</span>
           </Button>
-          <Button aria-label="New transaction" onClick={() => setAdding(true)}>
+          <Button
+            className="max-md:size-9"
+            aria-label="New transaction"
+            onClick={() => setAdding(true)}
+          >
             <PlusIcon />
             <span className="hidden md:inline">New transaction</span>
           </Button>
