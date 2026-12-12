@@ -90,7 +90,7 @@ export function AccountHistory({
               })
             }}
           />
-          <div className="border-rule grid grid-cols-2 items-center gap-x-4 gap-y-2 border-y py-3 text-sm tabular-nums sm:flex sm:flex-wrap sm:gap-x-5">
+          <div className="grid grid-cols-2 items-center gap-x-4 gap-y-2 border-y border-rule py-3 text-sm tabular-nums sm:flex sm:flex-wrap sm:gap-x-5">
             <Observation
               label="Opening date"
               options={shown.filter((p) => p.date < last.date)}

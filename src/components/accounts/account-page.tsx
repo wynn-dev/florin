@@ -30,6 +30,7 @@ export function AccountPage({ id }: { id: number }) {
   const openImport = () => setImporting(true)
   return (
     <Page
+      width="wide"
       title={account.data?.name ?? "Account"}
       parent={{ label: "Accounts", to: "/accounts" }}
       actions={

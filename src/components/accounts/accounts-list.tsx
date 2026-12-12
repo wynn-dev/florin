@@ -178,13 +178,13 @@ function Positions({
                   className={cn(columns, "border-b border-foreground/25 pb-2")}
                 >
                   <h2 className="text-title">{title}</h2>
-                  <span className="text-kicker hidden @2xl:block">
+                  <span className="hidden text-kicker @2xl:block">
                     Last 3 months
                   </span>
-                  <span className="text-kicker hidden text-right @2xl:block">
+                  <span className="hidden text-right text-kicker @2xl:block">
                     Change
                   </span>
-                  <span className="text-figure text-right">
+                  <span className="text-right text-figure">
                     {!native && subtotal.missing > 0 && (
                       <span className="mr-1 font-sans text-xs font-normal text-muted-foreground">
                         Known
@@ -264,7 +264,7 @@ function AccountRow({
       params={{ id: String(account.id) }}
       className={cn(
         columns,
-        "group border-rule min-h-14 border-b py-2 text-sm outline-none hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring",
+        "group min-h-14 border-b border-rule py-2 text-sm outline-none hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring",
         account.closed && "text-muted-foreground"
       )}
     >

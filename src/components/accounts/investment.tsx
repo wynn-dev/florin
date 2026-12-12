@@ -141,7 +141,7 @@ export function Holdings({
       )}
       <div
         aria-hidden
-        className={cn(columns, "text-kicker border-b pb-2 text-right")}
+        className={cn(columns, "border-b pb-2 text-right text-kicker")}
       >
         <span className="text-left">Holding</span>
         <span className="hidden @3xl:block">Quantity</span>
@@ -175,7 +175,7 @@ export function Holdings({
         return (
           <details
             key={`${h.symbol}-${h.currency}-${index}`}
-            className="group border-rule scroll-my-24 border-b"
+            className="group scroll-my-24 border-b border-rule"
           >
             <summary
               className={cn(
@@ -225,9 +225,9 @@ export function Holdings({
                 <span className="sr-only">Weight </span>
                 {share === null ? "—" : formatPercent(share, { digits: 1 })}
                 {share !== null && share >= 0 && share <= 1 && (
-                  <span aria-hidden className="bg-rule h-[3px] w-full">
+                  <span aria-hidden className="h-[3px] w-full bg-rule">
                     <span
-                      className="bg-ink block h-full"
+                      className="block h-full bg-ink"
                       style={{ width: `${share * 100}%` }}
                     />
                   </span>
