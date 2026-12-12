@@ -82,7 +82,17 @@ describe("tracking without any ledger history", () => {
       nextRenewal: "2027-05-01",
       active: true,
     })
-    expect(data.getSubscriptions().totals).toContainEqual({
+    // JPY has a rate and USD has none: each total keeps its own amounts and
+    // only the one with a rate is converted, so nothing is summed falsely.
+    const partial = data.getSubscriptions().totals
+    expect(partial).toHaveLength(2)
+    expect(partial).toContainEqual({
+      currency: "JPY",
+      monthly: 817,
+      yearly: 9800,
+      converted: { monthly: 408, yearly: 4900 },
+    })
+    expect(partial).toContainEqual({
       currency: "USD",
       monthly: 400,
       yearly: 4796,
