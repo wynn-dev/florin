@@ -27,11 +27,13 @@ export function MoveMoney({
   category,
   currency,
   onDone,
+  onCancel = onDone,
 }: {
   month: BudgetMonth
   category?: BudgetCategory
   currency: string
   onDone: () => void
+  onCancel?: () => void
 }) {
   const selected = category && { type: "category" as const, id: category.id }
   const send = category && category.available > 0
@@ -242,7 +244,7 @@ export function MoveMoney({
           type="button"
           variant="ghost"
           className="h-11 md:h-9"
-          onClick={onDone}
+          onClick={onCancel}
         >
           Cancel
         </Button>

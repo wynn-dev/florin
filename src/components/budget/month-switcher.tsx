@@ -29,11 +29,11 @@ export function MonthSwitcher({
 
   return (
     <div className={cn("flex flex-wrap items-center gap-1", className)}>
-      <div className="-ml-2 flex items-center">
+      <div className="-ml-2 flex items-center md:ml-0">
         <Button
           variant="ghost"
           size="icon-lg"
-          className="size-10 text-muted-foreground"
+          className="size-10 text-muted-foreground md:size-7"
           asChild
         >
           <Link
@@ -55,7 +55,7 @@ export function MonthSwitcher({
           <PopoverTrigger asChild>
             <Button
               variant="ghost"
-              className="h-10 px-1 text-lg font-medium tracking-tight tabular-nums"
+              className="h-10 px-1 text-base font-medium text-foreground tabular-nums md:h-7 md:text-[13px]"
             >
               {formatMonth(month)}
             </Button>
@@ -113,7 +113,7 @@ export function MonthSwitcher({
         <Button
           variant="ghost"
           size="icon-lg"
-          className="size-10 text-muted-foreground"
+          className="size-10 text-muted-foreground md:size-7"
           asChild
         >
           <Link

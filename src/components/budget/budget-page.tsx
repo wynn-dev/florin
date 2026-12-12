@@ -9,6 +9,7 @@ import { BudgetMoves, MoveBudget } from "./move-money-dialog"
 import type { BudgetSearch } from "./planning"
 import { queries } from "@/lib/api"
 import { formatMonth } from "@/lib/format"
+import { useIsMobile } from "@/hooks/use-mobile"
 import { useAfterClose } from "@/hooks/use-after-close"
 import { Page } from "@/components/page"
 import { EmptyState, QueryState, SkeletonRows } from "@/components/states"
@@ -30,6 +31,8 @@ export function BudgetPage({
   search: BudgetSearch
   onSearch: (next: BudgetSearch) => void
 }) {
+  const mobile = useIsMobile()
+  const stepper = <MonthSwitcher month={month} />
   const settings = useQuery(queries.settings())
   const budget = useQuery(queries.budget(month))
   const [addingGroup, setAddingGroup] = useState(false)
@@ -81,9 +84,10 @@ export function BudgetPage({
   const loading = <SkeletonRows rows={12} />
   return (
     <BudgetMoves month={month}>
-      <Page title="Budget" actions={actions}>
+      <Page title="Budget" dateline={!mobile && stepper} actions={actions}>
         <div className="@container mx-auto w-full max-w-6xl min-w-0">
-          <MonthSwitcher month={month} />
+          {/* The phone header leaves too little room next to search and actions. */}
+          {mobile && stepper}
           <QueryState
             query={settings}
             skeleton={loading}
@@ -143,6 +147,7 @@ export function BudgetPage({
                     {!before &&
                       (data.groups.length ? (
                         <BudgetTable
+                          mobile={mobile}
                           month={data}
                           currency={currency}
                           search={search}

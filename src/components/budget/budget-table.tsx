@@ -20,16 +20,18 @@ import { formatMoney, formatMonth, formatPercent } from "@/lib/format"
 import { Button } from "@/components/ui/button"
 
 // One layout: small windows and phones retain both actions. Tapping the
-// name expands the full equation and month comparison beneath the row.
+// name shows the equation and comparison in place or in a phone drawer.
 const COLUMNS =
   "grid grid-cols-[minmax(0,1fr)_23%_25%] @lg:grid-cols-[minmax(0,1fr)_18%_18%_18%] @2xl:grid-cols-[minmax(0,1fr)_14%_14%_14%_15%] @4xl:grid-cols-[minmax(0,1fr)_12%_12%_12%_16%_13%] items-center gap-x-2 @2xl:gap-x-4"
 
 export function BudgetTable({
+  mobile,
   month,
   currency,
   search,
   onSelect,
 }: {
+  mobile: boolean
   month: BudgetMonth
   currency: string
   search: BudgetSearch
@@ -205,6 +207,40 @@ export function BudgetTable({
               categories.map((category) => {
                 const selected = category.id === selectedId
                 const props = { month, category, currency }
+                const rename =
+                  renaming === `c${category.id}` ? (
+                    <InlineInput
+                      aria-label="Category name"
+                      initial={category.name}
+                      className="max-w-64"
+                      onSave={(name) => {
+                        setRenaming(null)
+                        if (name.trim() && name.trim() !== category.name)
+                          actions.rename.mutate({
+                            id: category.id,
+                            name: name.trim(),
+                          })
+                      }}
+                      onCancel={() => setRenaming(null)}
+                    />
+                  ) : null
+                const menu = (
+                  <CategoryMenu
+                    category={category}
+                    groups={month.groups}
+                    groupId={group.id}
+                    goalSet={!!month.goal}
+                    onRename={() => setRenaming(`c${category.id}`)}
+                    onDelete={() => {
+                      if (mobile) onSelect()
+                      void del.start({
+                        kind: "category",
+                        category,
+                        groupId: group.id,
+                      })
+                    }}
+                  />
+                )
                 return (
                   <Fragment key={category.id}>
                     <div
@@ -221,26 +257,14 @@ export function BudgetTable({
                         role="rowheader"
                         className="flex min-w-0 items-center @lg:pl-6"
                       >
-                        {renaming === `c${category.id}` ? (
-                          <InlineInput
-                            aria-label="Category name"
-                            initial={category.name}
-                            className="max-w-64"
-                            onSave={(name) => {
-                              setRenaming(null)
-                              if (name.trim() && name.trim() !== category.name)
-                                actions.rename.mutate({
-                                  id: category.id,
-                                  name: name.trim(),
-                                })
-                            }}
-                            onCancel={() => setRenaming(null)}
-                          />
+                        {!mobile && rename ? (
+                          rename
                         ) : (
                           <button
                             type="button"
                             className="flex min-h-11 min-w-0 flex-1 flex-wrap items-center gap-x-2 py-1 text-left @lg:min-h-9"
                             aria-expanded={selected}
+                            aria-haspopup={mobile ? "dialog" : undefined}
                             onClick={() =>
                               onSelect(selected ? undefined : category.id)
                             }
@@ -260,20 +284,7 @@ export function BudgetTable({
                             )}
                           </button>
                         )}
-                        <CategoryMenu
-                          category={category}
-                          groups={month.groups}
-                          groupId={group.id}
-                          goalSet={!!month.goal}
-                          onRename={() => setRenaming(`c${category.id}`)}
-                          onDelete={() =>
-                            void del.start({
-                              kind: "category",
-                              category,
-                              groupId: group.id,
-                            })
-                          }
-                        />
+                        {!mobile && menu}
                       </span>
                       <GroupFigure
                         className="hidden text-muted-foreground @2xl:block"
@@ -317,7 +328,21 @@ export function BudgetTable({
                     {selected && (
                       <div role="row">
                         <div role="cell">
-                          <CategoryInspector {...props} />
+                          <CategoryInspector
+                            {...props}
+                            drawer={
+                              mobile
+                                ? {
+                                    menu,
+                                    rename,
+                                    close: () => {
+                                      setRenaming(null)
+                                      onSelect()
+                                    },
+                                  }
+                                : undefined
+                            }
+                          />
                         </div>
                       </div>
                     )}

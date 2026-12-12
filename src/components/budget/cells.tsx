@@ -92,7 +92,10 @@ type CellProps = {
   currency: string
 }
 
-export function AssignedCell(props: CellProps) {
+export function AssignedCell({
+  symbol = false,
+  ...props
+}: CellProps & { symbol?: boolean }) {
   const { category, currency } = props
   const [open, setOpen] = useState(false)
   return (
@@ -129,7 +132,7 @@ export function AssignedCell(props: CellProps) {
           <Money
             cents={category.budgeted}
             currency={currency}
-            symbol={false}
+            symbol={symbol}
             className="whitespace-normal"
           />
         </button>

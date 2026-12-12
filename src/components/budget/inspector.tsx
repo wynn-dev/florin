@@ -2,10 +2,20 @@ import { useEffect, useRef, useState } from "react"
 import { useQuery } from "@tanstack/react-query"
 import { Link } from "@tanstack/react-router"
 import { Money } from "@/components/money"
-import { ArrowRightIcon } from "lucide-react"
+import { ArrowRightIcon, XIcon } from "lucide-react"
 import { budgetQueries } from "./queries"
 import { carry, entries } from "./planning"
 import { MoveBudget } from "./move-money-dialog"
+import { AssignedCell } from "./cells"
+import { MoveMoney } from "./move-money"
+import type { ReactNode } from "react"
+import {
+  Drawer,
+  DrawerContent,
+  DrawerTitle,
+  DrawerDescription,
+  DrawerClose,
+} from "@/components/ui/drawer"
 import type { BudgetCategoryDetail } from "@/shared/budget"
 import type { BudgetCategory, BudgetMonth } from "@/shared/types"
 import { queries } from "@/lib/api"
@@ -165,19 +175,24 @@ export function CategoryInspector({
   month,
   category,
   currency,
+  drawer,
 }: {
   month: BudgetMonth
   category: BudgetCategory
   currency: string
+  drawer?: { menu: ReactNode; rename: ReactNode; close: () => void }
 }) {
+  const [moving, setMoving] = useState(false)
+  const inDrawer = !!drawer
   const ref = useRef<HTMLDivElement>(null)
   useEffect(() => {
+    if (inDrawer) return
     // Route scroll restoration can run after mount on a month change.
     const frame = requestAnimationFrame(() =>
       ref.current?.scrollIntoView({ block: "nearest" })
     )
     return () => cancelAnimationFrame(frame)
-  }, [])
+  }, [inDrawer])
   const detail = useQuery(budgetQueries.category(month.month, category.id))
   const previous = addMonths(month.month, -1)
   const comparable = !!month.firstMonth && month.firstMonth <= previous
@@ -196,21 +211,28 @@ export function CategoryInspector({
     0 - row.activity,
     row.available,
   ]
-  return (
+  const action = category.available < 0 ? "Cover shortfall" : "Move budget"
+  const content = (
     <div
       ref={ref}
-      className="grid scroll-mt-24 scroll-mb-24 gap-x-10 gap-y-4 border-b border-rule bg-ink/5 px-3 py-4 text-sm @2xl:grid-cols-2 @2xl:px-6 @2xl:py-5"
+      className={cn(
+        "grid gap-x-10 gap-y-4 text-sm",
+        !drawer &&
+          "scroll-mt-24 scroll-mb-24 border-b border-rule bg-ink/5 px-3 py-4 @2xl:grid-cols-2 @2xl:px-6 @2xl:py-5"
+      )}
     >
       <div className="min-w-0 space-y-3">
-        <h3 className="text-title wrap-anywhere">
-          {category.name}
-          {month.goal && (
-            <span className="font-normal text-muted-foreground">
-              {" "}
-              · {category.outsideGoal ? "Outside goal" : "In goal"}
-            </span>
-          )}
-        </h3>
+        {!drawer && (
+          <h3 className="text-title wrap-anywhere">
+            {category.name}
+            {month.goal && (
+              <span className="font-normal text-muted-foreground">
+                {" "}
+                · {category.outsideGoal ? "Outside goal" : "In goal"}
+              </span>
+            )}
+          </h3>
+        )}
         <table className="w-full text-right wrap-anywhere tabular-nums">
           <thead className="text-[13px] text-muted-foreground">
             <tr>
@@ -252,7 +274,14 @@ export function CategoryInspector({
                     ))}
                 </td>
                 <td>
-                  {i === 2 ? (
+                  {drawer && i === 1 ? (
+                    <AssignedCell
+                      month={month}
+                      category={category}
+                      currency={currency}
+                      symbol
+                    />
+                  ) : i === 2 ? (
                     <Link
                       to="/transactions"
                       className="drill"
@@ -284,11 +313,17 @@ export function CategoryInspector({
           >
             View entries <ArrowRightIcon className="size-3.5" />
           </Link>
-          <MoveBudget category={category}>
-            <Button variant="outline" className="h-11 md:h-9">
-              {category.available < 0 ? "Cover shortfall" : "Move budget"}
+          {drawer ? (
+            <Button className="h-11" onClick={() => setMoving(true)}>
+              {action}
             </Button>
-          </MoveBudget>
+          ) : (
+            <MoveBudget category={category}>
+              <Button variant="outline" className="h-9">
+                {action}
+              </Button>
+            </MoveBudget>
+          )}
         </div>
       </div>
       <QueryState
@@ -304,5 +339,64 @@ export function CategoryInspector({
         )}
       </QueryState>
     </div>
+  )
+
+  if (!drawer) return content
+  return (
+    <Drawer
+      open
+      onOpenChange={(open) => {
+        if (!open) drawer.close()
+      }}
+    >
+      <DrawerContent
+        onEscapeKeyDown={(event) => {
+          if (drawer.rename || moving) event.preventDefault()
+          if (moving) setMoving(false)
+        }}
+        className="data-[vaul-drawer-direction=bottom]:max-h-[92dvh] data-[vaul-drawer-direction=bottom]:rounded-t-md"
+      >
+        <div className="min-h-0 overflow-y-auto px-5 pt-4 pb-[max(1.5rem,env(safe-area-inset-bottom))]">
+          <div className="mb-4 flex items-start gap-2">
+            <div className="min-w-0 flex-1">
+              <DrawerTitle className="text-title wrap-anywhere">
+                {moving
+                  ? `Move budget · ${formatMonth(month.month)}`
+                  : category.name}
+              </DrawerTitle>
+              <DrawerDescription className="mt-1 text-[13px]">
+                {moving ? (
+                  "Only the plan changes. No bank transfer."
+                ) : (
+                  <>
+                    {formatMonth(month.month)}
+                    {month.goal &&
+                      (category.outsideGoal ? " · Outside goal" : " · In goal")}
+                  </>
+                )}
+              </DrawerDescription>
+            </div>
+            {!moving && drawer.menu}
+            <DrawerClose asChild>
+              <Button variant="ghost" size="icon" aria-label="Close category">
+                <XIcon />
+              </Button>
+            </DrawerClose>
+          </div>
+          {!moving && drawer.rename}
+          {moving ? (
+            <MoveMoney
+              month={month}
+              category={category}
+              currency={currency}
+              onDone={drawer.close}
+              onCancel={() => setMoving(false)}
+            />
+          ) : (
+            content
+          )}
+        </div>
+      </DrawerContent>
+    </Drawer>
   )
 }
