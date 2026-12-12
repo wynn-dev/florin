@@ -137,7 +137,13 @@ export function CommandPalette() {
   }
 
   async function syncAll() {
-    const results = await Promise.allSettled(connections.map((c) => c.run()))
+    // A bank to renew would leave for the bank's site, and a connection with
+    // a fix needs the person: Sync now runs only what can simply run again.
+    const results = await Promise.allSettled(
+      connections
+        .filter((c) => c.action !== "renew" && !c.fix)
+        .map((c) => c.run())
+    )
     void queryClient.invalidateQueries({ queryKey: ["enable-banking"] })
     void queryClient.invalidateQueries({ queryKey: ["connections", "ibkr"] })
     void queryClient.invalidateQueries({

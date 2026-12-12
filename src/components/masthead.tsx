@@ -164,7 +164,10 @@ function SyncState() {
         {!problem && <TooltipContent>{summary.text}</TooltipContent>}
       </Tooltip>
       <PopoverContent align="end" className="w-80 px-4 py-1">
-        <ConnectionList connections={connections} />
+        <ConnectionList
+          connections={connections}
+          onNavigate={() => setOpen(false)}
+        />
       </PopoverContent>
     </Popover>
   )
