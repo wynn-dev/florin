@@ -4,11 +4,12 @@ import { infiniteQueryOptions, queryOptions } from "@tanstack/react-query"
 import { api } from "@/lib/api"
 import { addDays } from "@/lib/format"
 import { qs } from "@/components/transactions/queries"
-import type { Actor } from "@/shared/types"
+import type { Actor, TransactionPage } from "@/shared/types"
 import type {
   ActivityFilter,
   ActivityKind,
   ActivityPage,
+  HistoryLine,
 } from "@/shared/activity"
 
 export const LIVE = { refetchInterval: 30_000, refetchOnWindowFocus: true }
@@ -50,6 +51,20 @@ export const activityQueries = {
         ),
       initialPageParam: undefined as number | undefined,
       getNextPageParam: (last) => last.next ?? undefined,
+    }),
+  /** The transactions an entry added or changed, as they are now (the first `limit`). */
+  touched: (entry: number, limit = 10) =>
+    queryOptions({
+      queryKey: ["transactions", "change", entry, limit],
+      queryFn: () =>
+        api<TransactionPage>(`/transactions${qs({ change: entry, limit })}`),
+    }),
+  /** One transaction's history, oldest first (the key Transactions' sheet shares). */
+  history: (transaction: number) =>
+    queryOptions({
+      queryKey: ["activity", "history", transaction],
+      queryFn: () =>
+        api<HistoryLine[]>(`/activity/transactions/${transaction}`),
     }),
   sources: () =>
     queryOptions({

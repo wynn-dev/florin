@@ -1,6 +1,7 @@
 import { createFileRoute, notFound } from "@tanstack/react-router"
 import { queries } from "@/lib/api"
 import { AccountPage } from "@/components/accounts/account-page"
+import { validateAccountSearch } from "@/components/accounts/search"
 import { accountQueries } from "@/components/accounts/queries"
 
 function accountId(param: string): number {
@@ -10,6 +11,7 @@ function accountId(param: string): number {
 }
 
 export const Route = createFileRoute("/_app/accounts/$id")({
+  validateSearch: validateAccountSearch,
   loader: ({ context, params }) =>
     Promise.all([
       context.queryClient.ensureQueryData(

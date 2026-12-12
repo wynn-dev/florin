@@ -150,7 +150,7 @@ export const yAxisProps = {
 
 export const gridProps = {
   vertical: false,
-  stroke: "var(--border)",
+  stroke: "var(--chart-grid, var(--border))",
   strokeDasharray: undefined,
 } as const
 

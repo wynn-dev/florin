@@ -20,7 +20,7 @@ const row =
   "-mx-2 flex items-baseline gap-3 rounded-md px-2 py-1 hover:bg-muted/60"
 
 /**
- * Subscriptions on Overview: what they cost a month and the next three
+ * Subscriptions on Home: what they cost a month and the next three
  * renewals, each opening on the Subscriptions page; with nothing tracked, one
  * line into it. No frame of its own: the place it sits in draws that.
  */

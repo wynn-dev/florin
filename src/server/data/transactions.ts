@@ -7,6 +7,7 @@ import { getCategory } from "./categories"
 import { logChange, money } from "./changes"
 import { minorDigits } from "./fx"
 import { payeeCategory, payeeIdForName } from "./payees"
+import { checkAccountIds, transactionScope } from "./reports"
 import {
   checkAmount,
   checkDate,
@@ -26,8 +27,15 @@ import type {
   TransactionPatch,
 } from "@/shared/types"
 
-const { transactions, accounts, payees, categories, changes, deletedImports } =
-  schema
+const {
+  transactions,
+  accounts,
+  payees,
+  categories,
+  categoryGroups,
+  changes,
+  deletedImports,
+} = schema
 
 /** Ids florin gives bank rows (Enable Banking); a deleted one is remembered so a sync doesn't add it back. */
 export const BANK_ROW_ID = /^(er|h|pend):/
@@ -118,8 +126,20 @@ function selectTransactions(
 
 function filterConditions(f: TransactionFilter): SQL | undefined {
   const where: (SQL | undefined)[] = []
+  if (f.transactionId !== undefined)
+    where.push(eq(transactions.id, f.transactionId))
   if (f.accountId !== undefined)
     where.push(eq(transactions.accountId, f.accountId))
+  const ids = checkAccountIds(f.accountIds)
+  if (ids.length) where.push(inArray(transactions.accountId, ids))
+  if (f.scope !== undefined)
+    where.push(
+      transactionScope(
+        f.scope,
+        f.accountId === undefined ? ids : [f.accountId],
+        transferLeg.accountId
+      )
+    )
   if (f.categoryId !== undefined)
     where.push(eq(transactions.categoryId, f.categoryId))
   if (f.categoryIds?.length)
@@ -204,13 +224,8 @@ export function listTransactions(
   const where = filterConditions(filter)
   const limit = Math.min(Math.max(filter.limit ?? 100, 1), 1000)
   const offset = Math.max(filter.offset ?? 0, 0)
-  const items = selectTransactions(db(), filter.accountId !== undefined)
-    .where(where)
-    .orderBy(desc(transactions.date), desc(transactions.id))
-    .limit(limit)
-    .offset(offset)
-    .all()
-  const sums = db()
+  const rows = selectTransactions(db(), filter.accountId !== undefined)
+  const totals = db()
     .select({
       currency: accounts.currency,
       n: sql<number>`count(*)`,
@@ -220,6 +235,22 @@ export function listTransactions(
     .innerJoin(accounts, eq(transactions.accountId, accounts.id))
     .leftJoin(payees, eq(transactions.payeeId, payees.id))
     .leftJoin(categories, eq(transactions.categoryId, categories.id))
+  // Scope joins are intentionally absent from ordinary ledger reads. The row
+  // select already joins the other leg; the aggregate needs it only for cash.
+  if (filter.scope === "cash") {
+    totals.leftJoin(transferLeg, eq(transactions.transferId, transferLeg.id))
+  } else if (filter.scope) {
+    const group = eq(categories.groupId, categoryGroups.id)
+    rows.leftJoin(categoryGroups, group)
+    totals.leftJoin(categoryGroups, group)
+  }
+  const items = rows
+    .where(where)
+    .orderBy(desc(transactions.date), desc(transactions.id))
+    .limit(limit)
+    .offset(offset)
+    .all()
+  const sums = totals
     .where(where)
     .groupBy(accounts.currency)
     .orderBy(desc(sql`count(*)`))

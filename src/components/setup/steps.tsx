@@ -1,13 +1,16 @@
-// The four first-run steps, each one card: password and currency, accounts,
-// starter categories, and connecting an assistant over MCP.
+// First run in two screens. 1: the setup code, a password and the budget
+// currency. 2: everything else on one page, each part optional and only
+// where it still applies: accounts (by hand, a bank, Interactive Brokers,
+// SnapTrade), the starter categories, an assistant over MCP. One button opens
+// florin; with nothing chosen it opens an empty, working florin.
 import { useState } from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { useRouter } from "@tanstack/react-router"
-import { ChevronRightIcon } from "lucide-react"
+import { PlusIcon } from "lucide-react"
 import type { ReactNode } from "react"
 import type { CreatedMcpToken } from "@/shared/mcp"
 import type { SetupStatus, StarterCategories } from "@/shared/setup"
-import { openAccounts } from "@/components/app-sidebar"
+import { openAccounts } from "@/components/nav"
 import { Money } from "@/components/money"
 import { AddAccountForm } from "@/components/setup/add-account-form"
 import {
@@ -18,6 +21,7 @@ import {
 } from "@/components/settings/choices"
 import { ConnectBankDialog } from "@/components/connections/enable-banking/connect-bank-dialog"
 import { ConnectIbkrDialog } from "@/components/connections/ibkr/connect-ibkr-dialog"
+import { ConnectSnapTradeDialog } from "@/components/connections/snaptrade/connect-snaptrade-dialog"
 import {
   CopyField,
   CreatedToken,
@@ -26,13 +30,6 @@ import {
   useMcpUrl,
 } from "@/components/settings/mcp"
 import { Button } from "@/components/ui/button"
-import {
-  Card,
-  CardContent,
-  CardFooter,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card"
 import { Checkbox } from "@/components/ui/checkbox"
 import {
   Field,
@@ -42,7 +39,6 @@ import {
   FieldLabel,
 } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
-import { Item, ItemContent, ItemTitle } from "@/components/ui/item"
 import {
   Select,
   SelectContent,
@@ -54,6 +50,7 @@ import { Spinner } from "@/components/ui/spinner"
 import { api, queries } from "@/lib/api"
 import { cn } from "@/lib/utils"
 
+/** A step: its title, its parts, its one button at the end. */
 export function StepCard({
   title,
   children,
@@ -64,15 +61,32 @@ export function StepCard({
   footer: ReactNode
 }) {
   return (
-    <Card className="shadow-none">
-      <CardHeader>
-        <CardTitle className="text-base">{title}</CardTitle>
-      </CardHeader>
-      <CardContent>{children}</CardContent>
-      <CardFooter className="justify-end gap-2 border-t-0 bg-transparent pt-2">
-        {footer}
-      </CardFooter>
-    </Card>
+    <div className="flex flex-col gap-8">
+      <h1 className="text-headline text-balance">{title}</h1>
+      {children}
+      <div className="flex justify-end gap-2">{footer}</div>
+    </div>
+  )
+}
+
+/** One optional part of step 2, under a small caps label. */
+function Part({
+  title,
+  aside,
+  children,
+}: {
+  title: string
+  aside?: ReactNode
+  children: ReactNode
+}) {
+  return (
+    <section className="flex flex-col gap-2">
+      <div className="flex items-baseline justify-between gap-4 border-b border-rule pb-2">
+        <h2 className="text-kicker">{title}</h2>
+        {aside}
+      </div>
+      {children}
+    </section>
   )
 }
 
@@ -140,7 +154,7 @@ export function PasswordStep({
       }}
     >
       <StepCard
-        title="Password and currency"
+        title="Set up florin"
         footer={
           <Button type="submit" className="w-full" disabled={submit.isPending}>
             {submit.isPending && <Spinner />}
@@ -239,105 +253,148 @@ export function PasswordStep({
   )
 }
 
-// ------------------------------------------------------------- 2. accounts
+// ------------------------------------------------- 2. accounts, categories
 
-export function AccountsStep({ onDone }: { onDone: () => void }) {
-  const accounts = openAccounts(useQuery(queries.accounts()).data)
-  const budgetCurrency = useQuery(queries.settings()).data?.currency
-  const [adding, setAdding] = useState(false)
-  const [bank, setBank] = useState(false)
-  const [ibkr, setIbkr] = useState(false)
+/** What step 2 shows: the parts that still apply when it opens. */
+export type StartParts = {
+  accounts: boolean
+  categories: boolean
+  assistant: boolean
+}
+
+export function StartStep({
+  parts,
+  onDone,
+}: {
+  parts: StartParts
+  onDone: () => void
+}) {
+  const queryClient = useQueryClient()
+  const [groups, setGroups] = useState(starterGroups)
+  const apply = useMutation({
+    mutationFn: (body: StarterCategories) =>
+      api("/setup/categories", { method: "POST", body }),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ["categories"] })
+      void queryClient.invalidateQueries({ queryKey: ["budget"] })
+      onDone()
+    },
+  })
+  // Unticking every category starts empty, as "Start empty" did.
+  const finish = () =>
+    parts.categories ? apply.mutate({ groups: chosen(groups) }) : onDone()
 
   return (
     <StepCard
-      title="Accounts"
+      title="Start with what you have"
       footer={
-        accounts.length ? (
-          <Button onClick={onDone}>Continue</Button>
-        ) : (
-          <Button variant="ghost" onClick={onDone}>
-            Skip for now
-          </Button>
-        )
+        <Button disabled={apply.isPending} onClick={finish}>
+          {apply.isPending && <Spinner />}
+          Open florin
+        </Button>
       }
     >
-      <div className="flex flex-col gap-4">
-        {accounts.length > 0 && (
-          <ul className="flex flex-col">
-            {accounts.map((a) => (
-              <li
-                key={a.id}
-                className="flex h-10 items-center justify-between gap-4 border-b text-sm"
-              >
-                <span className="truncate">{a.name}</span>
-                <Money
-                  cents={a.balance}
-                  currency={a.currency}
-                  symbol={a.currency !== budgetCurrency}
-                  className="text-muted-foreground"
-                />
-              </li>
-            ))}
-          </ul>
-        )}
-        {adding ? (
-          <AddAccountForm
-            onAdded={() => setAdding(false)}
-            onCancel={() => setAdding(false)}
-          />
-        ) : (
-          <div className="flex flex-col gap-2">
-            <Choice title="Connect a bank" onClick={() => setBank(true)} />
-            <Choice
-              title={accounts.length ? "Add another manually" : "Add manually"}
-              onClick={() => setAdding(true)}
-            />
-            <div className="flex h-8 items-center justify-between px-3 text-sm">
-              <button
-                type="button"
-                className="text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
-                onClick={() => setIbkr(true)}
-              >
-                Interactive Brokers
-              </button>
-            </div>
-          </div>
-        )}
-      </div>
-      {/* Always rendered: the bank's redirect comes back here and the dialog
-          reopens itself to link the accounts. */}
-      <ConnectBankDialog open={bank} onOpenChange={setBank} />
-      <ConnectIbkrDialog open={ibkr} onOpenChange={setIbkr} />
+      <AccountsPart />
+      {parts.categories && (
+        <CategoriesPart groups={groups} onChange={setGroups} />
+      )}
+      {apply.error && (
+        <p role="alert" className="text-sm text-negative">
+          {capitalise(apply.error.message)}
+        </p>
+      )}
+      {parts.assistant && <AssistantPart />}
     </StepCard>
   )
 }
 
-/** One way to add accounts; without onClick, where it is instead. */
-function Choice({ title, onClick }: { title: string; onClick?: () => void }) {
-  if (!onClick)
-    return (
-      <Item variant="outline" className="h-11 py-0">
-        <ItemContent>
-          <ItemTitle>{title}</ItemTitle>
-        </ItemContent>
-        <span className="text-sm text-muted-foreground">
-          In Settings after setup
-        </span>
-      </Item>
-    )
+// ------------------------------------------------------------- accounts
+
+type Adding = "manual" | "bank" | "ibkr" | "snaptrade" | null
+
+function AccountsPart() {
+  const accounts = openAccounts(useQuery(queries.accounts()).data)
+  const budgetCurrency = useQuery(queries.settings()).data?.currency
+  const [adding, setAdding] = useState<Adding>(null)
+  const open = (to: Adding) => () => setAdding(to)
+  const close = (o: boolean) => !o && setAdding(null)
+
   return (
-    <Item variant="outline" className="h-11 py-0" asChild>
-      <button type="button" onClick={onClick} className="hover:bg-muted/50">
-        <ItemContent>
-          <ItemTitle>{title}</ItemTitle>
-        </ItemContent>
-        <ChevronRightIcon className="size-4 text-muted-foreground" />
-      </button>
-    </Item>
+    <Part title="Accounts">
+      {accounts.length > 0 && (
+        <ul className="flex flex-col">
+          {accounts.map((a) => (
+            <li
+              key={a.id}
+              className="flex h-10 items-center justify-between gap-4 border-b border-rule text-sm"
+            >
+              <span className="truncate">{a.name}</span>
+              <Money
+                cents={a.balance}
+                currency={a.currency}
+                symbol={a.currency !== budgetCurrency}
+                className="text-muted-foreground"
+              />
+            </li>
+          ))}
+        </ul>
+      )}
+      {adding === "manual" ? (
+        <div className="pt-2">
+          <AddAccountForm
+            onAdded={() => setAdding(null)}
+            onCancel={() => setAdding(null)}
+          />
+        </div>
+      ) : (
+        <ul className="flex flex-wrap gap-x-6">
+          <Way onClick={open("manual")}>
+            {accounts.length ? "Add another" : "Add by hand"}
+          </Way>
+          <Way onClick={open("bank")}>Link a bank</Way>
+          <Way onClick={open("ibkr")}>Interactive Brokers</Way>
+          <Way onClick={open("snaptrade")}>SnapTrade</Way>
+        </ul>
+      )}
+      {/* Always mounted: the bank's redirect comes back here and the dialog
+          reopens itself to link the accounts. */}
+      <ConnectBankDialog open={adding === "bank"} onOpenChange={close} />
+      <ConnectIbkrDialog open={adding === "ibkr"} onOpenChange={close} />
+      {adding === "snaptrade" && (
+        <ConnectSnapTradeDialog
+          open
+          onOpenChange={close}
+          mode="connect"
+          linkedExternalIds={[]}
+        />
+      )}
+    </Part>
   )
 }
 
-// ----------------------------------------------------------- 3. categories
+/** One way to add accounts: a quiet text button with a plus. */
+function Way({
+  onClick,
+  children,
+}: {
+  onClick: () => void
+  children: ReactNode
+}) {
+  return (
+    <li>
+      <button
+        type="button"
+        onClick={onClick}
+        className="-mx-1 flex h-11 items-center gap-1.5 rounded-md px-1 text-left text-sm font-medium outline-none hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50"
+      >
+        <PlusIcon className="size-3.5 shrink-0 text-muted-foreground" />
+        <span>{children}</span>
+      </button>
+    </li>
+  )
+}
+
+// ----------------------------------------------------------- categories
 
 const STARTER: StarterCategories["groups"] = [
   {
@@ -356,25 +413,17 @@ const STARTER: StarterCategories["groups"] = [
 ]
 
 type Item = { name: string; on: boolean }
+type Group = { name: string; items: Item[] }
 
-export function CategoriesStep({ onDone }: { onDone: () => void }) {
-  const queryClient = useQueryClient()
-  const [groups, setGroups] = useState(() =>
-    STARTER.map((g) => ({
-      name: g.name,
-      items: g.categories.map((name): Item => ({ name, on: true })),
-    }))
-  )
-  const apply = useMutation({
-    mutationFn: (body: StarterCategories) =>
-      api("/setup/categories", { method: "POST", body }),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ["categories"] })
-      void queryClient.invalidateQueries({ queryKey: ["budget"] })
-      onDone()
-    },
-  })
-  const chosen = groups
+const starterGroups = (): Group[] =>
+  STARTER.map((g) => ({
+    name: g.name,
+    items: g.categories.map((name): Item => ({ name, on: true })),
+  }))
+
+/** The ticked, named categories, by group; groups left empty dropped. */
+function chosen(groups: Group[]): StarterCategories["groups"] {
+  return groups
     .map((g) => ({
       name: g.name,
       categories: g.items
@@ -382,9 +431,19 @@ export function CategoriesStep({ onDone }: { onDone: () => void }) {
         .map((i) => i.name.trim()),
     }))
     .filter((g) => g.categories.length)
+}
+
+function CategoriesPart({
+  groups,
+  onChange,
+}: {
+  groups: Group[]
+  onChange: (groups: Group[]) => void
+}) {
+  const count = chosen(groups).reduce((n, g) => n + g.categories.length, 0)
   const update = (gi: number, ii: number, item: Partial<Item>) =>
-    setGroups((gs) =>
-      gs.map((g, j) =>
+    onChange(
+      groups.map((g, j) =>
         j !== gi
           ? g
           : {
@@ -395,35 +454,32 @@ export function CategoriesStep({ onDone }: { onDone: () => void }) {
             }
       )
     )
+  const all = count > 0
 
   return (
-    <StepCard
+    <Part
       title="Categories"
-      footer={
-        <>
-          <Button
-            variant="ghost"
-            disabled={apply.isPending}
-            onClick={() => apply.mutate({ groups: [] })}
-          >
-            Start empty
-          </Button>
-          <Button
-            disabled={apply.isPending || !chosen.length}
-            onClick={() => apply.mutate({ groups: chosen })}
-          >
-            {apply.isPending && <Spinner />}
-            Use these
-          </Button>
-        </>
+      aside={
+        <button
+          type="button"
+          className="text-xs text-muted-foreground underline-offset-4 outline-none hover:text-foreground hover:underline focus-visible:underline"
+          onClick={() =>
+            onChange(
+              groups.map((g) => ({
+                ...g,
+                items: g.items.map((i) => ({ ...i, on: !all })),
+              }))
+            )
+          }
+        >
+          {all ? "Start empty" : "Use all"}
+        </button>
       }
     >
-      <div className="grid grid-cols-1 gap-x-6 gap-y-5 sm:grid-cols-2">
+      <div className="grid grid-cols-2 gap-x-6 gap-y-4 pt-1 sm:grid-cols-4">
         {groups.map((g, gi) => (
-          <fieldset key={g.name} className="flex flex-col">
-            <legend className="mb-1 text-xs font-medium text-muted-foreground">
-              {g.name}
-            </legend>
+          <fieldset key={g.name} className="flex min-w-0 flex-col">
+            <legend className="mb-1 text-[13px] font-medium">{g.name}</legend>
             {g.items.map((item, ii) => (
               <div key={ii} className="flex h-8 items-center gap-2">
                 <Checkbox
@@ -445,54 +501,44 @@ export function CategoriesStep({ onDone }: { onDone: () => void }) {
           </fieldset>
         ))}
       </div>
-      {apply.error && (
-        <p className="mt-4 text-sm text-negative">
-          {capitalise(apply.error.message)}
-        </p>
-      )}
-    </StepCard>
+    </Part>
   )
 }
 
-// ------------------------------------------------------------ 4. assistant
+// ------------------------------------------------------------ assistant
 
-export function AssistantStep({ onDone }: { onDone: () => void }) {
+function AssistantPart() {
   const url = useMcpUrl()
+  const [open, setOpen] = useState(false)
   const [created, setCreated] = useState<CreatedMcpToken | null>(null)
   return (
-    <StepCard
-      title="Connect an assistant"
-      footer={
-        created ? (
-          <Button onClick={onDone}>Done</Button>
-        ) : (
-          <Button variant="ghost" onClick={onDone}>
-            Skip for now
-          </Button>
-        )
-      }
-    >
-      <div className="flex flex-col gap-5">
-        <Field>
-          <FieldLabel>Endpoint</FieldLabel>
-          {url && <CopyField value={url} label="Endpoint" />}
-        </Field>
-        {created ? (
-          <CreatedToken token={created} />
-        ) : (
-          <NewTokenForm
-            autoFocus={false}
-            inline
-            onCreated={setCreated}
-            footer={(pending) => (
-              <Button type="submit" variant="outline" disabled={pending}>
-                {pending && <Spinner />}
-                Create
-              </Button>
-            )}
-          />
-        )}
-      </div>
-    </StepCard>
+    <Part title="Assistant">
+      {!open ? (
+        <ul className="flex flex-wrap gap-x-6">
+          <Way onClick={() => setOpen(true)}>Connect over MCP</Way>
+        </ul>
+      ) : (
+        <div className="flex flex-col gap-5 pt-2">
+          <Field>
+            <FieldLabel>Endpoint</FieldLabel>
+            {url && <CopyField value={url} label="Endpoint" />}
+          </Field>
+          {created ? (
+            <CreatedToken token={created} />
+          ) : (
+            <NewTokenForm
+              inline
+              onCreated={setCreated}
+              footer={(pending) => (
+                <Button type="submit" variant="outline" disabled={pending}>
+                  {pending && <Spinner />}
+                  Create
+                </Button>
+              )}
+            />
+          )}
+        </div>
+      )}
+    </Part>
   )
 }

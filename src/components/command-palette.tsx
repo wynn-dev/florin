@@ -1,9 +1,11 @@
-// ⌘K / Ctrl K: go anywhere, start an action, or find a transaction.
-import { useEffect, useState } from "react"
+// ⌘K / Ctrl K, the sidebar's "Find or do…", or Search in a phone's header:
+// find an entry, go anywhere, or start an action. Also the app's other
+// global keys: "/" for the page's own search, and g then a letter to go.
+import { useEffect, useRef, useState } from "react"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { useNavigate } from "@tanstack/react-router"
 import { toast } from "sonner"
-import { openAccounts } from "@/components/app-sidebar"
+import { openAccounts } from "@/components/nav"
 import { MoveMoneyDialog } from "@/components/budget/move-money-dialog"
 import { useConnections } from "@/components/sync-status"
 import { Money } from "@/components/money"
@@ -15,12 +17,38 @@ import {
   CommandInput,
   CommandItem,
   CommandList,
+  CommandShortcut,
 } from "@/components/ui/command"
 import { queries } from "@/lib/api"
-import { runCommand } from "@/lib/commands"
+import { hasCommand, onOpenPalette, runCommand } from "@/lib/commands"
 import type { CommandName } from "@/lib/commands"
 import { formatDate, formatMonth, today } from "@/lib/format"
 import { useTheme } from "@/lib/theme"
+import { cn } from "@/lib/utils"
+
+/** g then a letter: where it goes. */
+const GO_KEYS: Record<string, string> = {
+  h: "/",
+  t: "/transactions",
+  b: "/budget",
+  a: "/accounts",
+  r: "/reports",
+  y: "/activity",
+  s: "/settings",
+}
+
+/** Whether a key press belongs to a field or an open dialog, not the app. */
+function typingOrModal(e: KeyboardEvent): boolean {
+  const el = e.target
+  if (
+    el instanceof HTMLElement &&
+    (el.isContentEditable ||
+      ["INPUT", "TEXTAREA", "SELECT"].includes(el.tagName) ||
+      el.closest("[role=dialog],[role=menu],[role=listbox]"))
+  )
+    return true
+  return document.querySelector("[role=dialog][data-state=open]") !== null
+}
 
 /** "2026-11" and n months from it. */
 function addMonths(month: string, n: number): string {
@@ -49,22 +77,47 @@ export function CommandPalette() {
   const accounts = openAccounts(allAccounts)
   const connections = useConnections()
 
+  useEffect(
+    () =>
+      onOpenPalette((query) => {
+        setSearch(query ?? "")
+        setOpen(true)
+      }),
+    []
+  )
+
+  const chord = useRef(0)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key.toLowerCase() === "k" && (e.metaKey || e.ctrlKey)) {
         e.preventDefault()
         setOpen((o) => !o)
+        return
       }
+      if (e.metaKey || e.ctrlKey || e.altKey || typingOrModal(e)) return
+      if (e.key === "/") {
+        e.preventDefault()
+        if (hasCommand("focus-search")) runCommand("focus-search")
+        else setOpen(true)
+        return
+      }
+      const key = e.key.toLowerCase()
+      if (Date.now() - chord.current < 1200 && key in GO_KEYS) {
+        e.preventDefault()
+        chord.current = 0
+        void navigate({ to: GO_KEYS[key] as "/" })
+        return
+      }
+      chord.current = key === "g" && !e.shiftKey ? Date.now() : 0
     }
     window.addEventListener("keydown", onKey)
     return () => window.removeEventListener("keydown", onKey)
-  }, [])
+  }, [navigate])
 
   const term = useDebounced(search.trim(), 150)
   const matches = useQuery({
-    ...queries.transactions({ search: term, limit: 5 }),
+    ...queries.transactions({ search: term, limit: 8 }),
     enabled: open && term.length >= 2,
-    placeholderData: (previous) => previous,
   })
 
   const thisMonth = today().slice(0, 7)
@@ -82,8 +135,12 @@ export function CommandPalette() {
     runCommand(name)
   }
 
+  // A bank to renew would leave for the bank's site, and a connection with
+  // a fix needs the person: Sync now runs only what can simply run again,
+  // and isn't offered when nothing can.
+  const runnable = connections.filter((c) => c.action !== "renew" && !c.fix)
   async function syncAll() {
-    const results = await Promise.allSettled(connections.map((c) => c.run()))
+    const results = await Promise.allSettled(runnable.map((c) => c.run()))
     void queryClient.invalidateQueries({ queryKey: ["enable-banking"] })
     void queryClient.invalidateQueries({ queryKey: ["connections", "ibkr"] })
     void queryClient.invalidateQueries({
@@ -93,7 +150,27 @@ export function CommandPalette() {
     if (failed) toast.error((failed.reason as Error).message)
   }
 
-  const showMatches = term.length >= 2 && (matches.data?.items.length ?? 0) > 0
+  // Only entries for the text as it stands: while it's still settling, or the
+  // last search's rows stand in for the new one's, there are none to show.
+  const showMatches =
+    term.length >= 2 &&
+    term === search.trim() &&
+    !matches.isPlaceholderData &&
+    (matches.data?.items.length ?? 0) > 0
+
+  // Entries arrive after the pages and actions have matched; when they do,
+  // the newest is what Enter opens, as it would be had they come first.
+  const [selected, setSelected] = useState("")
+  const firstEntry = showMatches ? matches.data!.items[0].id : null
+  useEffect(() => {
+    if (firstEntry !== null) setSelected(`${search} transaction ${firstEntry}`)
+  }, [firstEntry, search])
+
+  const shortcut = (keys: string) => (
+    <CommandShortcut className="hidden font-sans tracking-normal md:inline">
+      {keys}
+    </CommandShortcut>
+  )
 
   return (
     <>
@@ -103,121 +180,61 @@ export function CommandPalette() {
           setOpen(o)
           if (!o) setSearch("")
         }}
-        title="Command palette"
-        className="sm:max-w-lg"
-        description="Go to a page, start an action or find a transaction"
+        title="Find or do"
+        className={cn(
+          "top-[12vh] sm:max-w-xl",
+          // A phone: the whole screen, the field at the top above the keyboard.
+          "max-sm:inset-0 max-sm:top-0 max-sm:left-0 max-sm:h-dvh max-sm:max-w-none max-sm:translate-x-0 max-sm:rounded-none! max-sm:ring-0"
+        )}
+        description="Find an entry, go to a page or start an action"
       >
-        <Command>
-          <CommandInput
-            placeholder="Search pages, actions and transactions"
-            value={search}
-            onValueChange={setSearch}
-          />
-          <CommandList className="max-h-96 [&_[data-slot=command-item]>svg:last-child]:hidden">
-            <CommandEmpty>No results</CommandEmpty>
-            <CommandGroup heading="Go to">
-              <CommandItem onSelect={() => go(to("/"))}>Overview</CommandItem>
-              <CommandItem onSelect={() => go(to("/transactions"))}>
-                Transactions
-              </CommandItem>
-              <CommandItem onSelect={() => go(to("/budget"))}>
-                Budget
-              </CommandItem>
-              <CommandItem onSelect={() => go(to("/accounts"))}>
-                Accounts
-              </CommandItem>
-              <CommandItem onSelect={() => go(to("/reports"))}>
-                Reports
-              </CommandItem>
-              <CommandItem
-                onSelect={() => go(to("/subscriptions"))}
-                keywords={["renewals", "recurring"]}
-              >
-                Subscriptions
-              </CommandItem>
-              <CommandItem onSelect={() => go(to("/activity"))}>
-                Activity
-              </CommandItem>
-              <CommandItem onSelect={() => go(to("/settings"))}>
-                Settings
-              </CommandItem>
-              {[thisMonth, lastMonth].map((m) => (
-                <CommandItem key={m} onSelect={() => go(to(`/budget/${m}`))}>
-                  Budget: {formatMonth(m)}
-                </CommandItem>
-              ))}
-              {accounts.map((a) => (
-                <CommandItem
-                  key={a.id}
-                  value={`account ${a.name} ${a.id}`}
-                  onSelect={() => go(to(`/accounts/${a.id}`))}
-                >
-                  {a.name}
-                </CommandItem>
-              ))}
-            </CommandGroup>
-            <CommandGroup heading="Actions">
-              <CommandItem
-                onSelect={() => go(command("/transactions", "new-transaction"))}
-              >
-                New transaction
-              </CommandItem>
-              <CommandItem
-                onSelect={() => go(command("/transactions", "import-csv"))}
-              >
-                Import CSV
-              </CommandItem>
-              <CommandItem
-                onSelect={() =>
-                  go(command("/subscriptions", "add-subscription"))
-                }
-                keywords={["recurring", "renewal"]}
-              >
-                Add subscription
-              </CommandItem>
-              <CommandItem
-                onSelect={() =>
-                  go(() =>
-                    navigate({ to: "/accounts", search: { add: "choose" } })
-                  )
-                }
-              >
-                Add account
-              </CommandItem>
-              <CommandItem
-                onSelect={() => go(() => setMoving(true))}
-                keywords={["budget", "plan", "cover", "over"]}
-              >
-                Move money
-              </CommandItem>
-              {connections.length > 0 && (
-                <CommandItem onSelect={() => go(syncAll)}>Sync now</CommandItem>
-              )}
-              <CommandItem
-                onSelect={() =>
-                  go(() =>
-                    setTheme(
-                      document.documentElement.classList.contains("dark")
-                        ? "light"
-                        : "dark"
-                    )
-                  )
-                }
-                keywords={["dark", "light", "mode", theme]}
-              >
-                Toggle theme
-              </CommandItem>
-            </CommandGroup>
+        <Command
+          value={selected}
+          onValueChange={setSelected}
+          className={cn(
+            "rounded-none! p-0 max-sm:h-dvh",
+            // The field: large and bare, on a hairline.
+            "[&_[data-slot=command-input-wrapper]]:flex-1 [&_[data-slot=command-input-wrapper]]:p-0",
+            "[&_[data-slot=input-group]]:h-13! [&_[data-slot=input-group]]:rounded-none! [&_[data-slot=input-group]]:border-0 [&_[data-slot=input-group]]:bg-transparent! [&_[data-slot=input-group]]:px-2",
+            "[&_[data-slot=command-input]]:text-base",
+            // Groups: kicker headings, 40px rows (44px on a phone).
+            "**:[[cmdk-group-heading]]:text-[11px] **:[[cmdk-group-heading]]:font-semibold **:[[cmdk-group-heading]]:tracking-[0.07em] **:[[cmdk-group-heading]]:uppercase",
+            "[&_[data-slot=command-item]]:min-h-11 sm:[&_[data-slot=command-item]]:min-h-9"
+          )}
+        >
+          <div className="flex items-center border-b border-rule">
+            <CommandInput
+              placeholder="Find an entry, a page or an action"
+              value={search}
+              onValueChange={setSearch}
+              className="flex-1"
+            />
+            <button
+              type="button"
+              onClick={() => setOpen(false)}
+              className="h-13 shrink-0 px-4 text-sm text-muted-foreground sm:hidden"
+            >
+              Cancel
+            </button>
+          </div>
+          <CommandList className="max-h-[min(28rem,70vh)] p-1 max-sm:max-h-none max-sm:flex-1 [&_[data-slot=command-item]>svg:last-child]:hidden">
+            <CommandEmpty>
+              {term.length >= 2 && matches.isFetching
+                ? "Searching…"
+                : "Nothing matches"}
+            </CommandEmpty>
             {showMatches && (
-              <CommandGroup heading="Transactions">
+              <CommandGroup heading="Entries">
                 {matches.data!.items.map((t) => (
                   <CommandItem
                     key={t.id}
                     // Always matches what was typed: the server already searched.
                     value={`${search} transaction ${t.id}`}
-                    onSelect={() => go(to("/transactions", { search: term }))}
+                    onSelect={() =>
+                      go(to("/transactions", { search: term, open: t.id }))
+                    }
                   >
-                    <span className="w-16 shrink-0 text-muted-foreground tabular-nums">
+                    <span className="w-14 shrink-0 text-[13px] text-muted-foreground tabular-nums">
                       {formatDate(t.date)}
                     </span>
                     <span className="min-w-0 flex-1 truncate">
@@ -242,9 +259,144 @@ export function CommandPalette() {
                     />
                   </CommandItem>
                 ))}
+                <CommandItem
+                  value={`${search} all matching entries`}
+                  onSelect={() => go(to("/transactions", { search: term }))}
+                  className="text-muted-foreground"
+                >
+                  All entries matching “{term}”
+                </CommandItem>
               </CommandGroup>
             )}
+            <CommandGroup heading="Go to">
+              <CommandItem onSelect={() => go(to("/"))} keywords={["overview"]}>
+                Home
+                {shortcut("G H")}
+              </CommandItem>
+              <CommandItem onSelect={() => go(to("/transactions"))}>
+                Transactions
+                {shortcut("G T")}
+              </CommandItem>
+              <CommandItem onSelect={() => go(to("/budget"))}>
+                Budget
+                {shortcut("G B")}
+              </CommandItem>
+              <CommandItem onSelect={() => go(to("/accounts"))}>
+                Accounts
+                {shortcut("G A")}
+              </CommandItem>
+              <CommandItem onSelect={() => go(to("/reports"))}>
+                Reports
+                {shortcut("G R")}
+              </CommandItem>
+              <CommandItem
+                onSelect={() => go(to("/subscriptions"))}
+                keywords={["renewals", "recurring"]}
+              >
+                Subscriptions
+              </CommandItem>
+              <CommandItem
+                onSelect={() => go(to("/activity"))}
+                keywords={["history", "log", "changes"]}
+              >
+                Activity
+                {shortcut("G Y")}
+              </CommandItem>
+              <CommandItem onSelect={() => go(to("/settings"))}>
+                Settings
+                {shortcut("G S")}
+              </CommandItem>
+              {[thisMonth, lastMonth].map((m) => (
+                <CommandItem key={m} onSelect={() => go(to(`/budget/${m}`))}>
+                  Budget for {formatMonth(m)}
+                </CommandItem>
+              ))}
+            </CommandGroup>
+            {accounts.length > 0 && (
+              <CommandGroup heading="Accounts">
+                {accounts.map((a) => (
+                  <CommandItem
+                    key={a.id}
+                    value={`account ${a.name} ${a.id}`}
+                    onSelect={() => go(to(`/accounts/${a.id}`))}
+                  >
+                    <span className="min-w-0 flex-1 truncate">{a.name}</span>
+                    <Money
+                      cents={a.balance}
+                      currency={a.currency}
+                      className="text-[13px] text-muted-foreground"
+                    />
+                  </CommandItem>
+                ))}
+              </CommandGroup>
+            )}
+            <CommandGroup heading="Do">
+              <CommandItem
+                onSelect={() => go(command("/transactions", "new-transaction"))}
+                keywords={["add", "entry", "expense"]}
+              >
+                New transaction
+              </CommandItem>
+              <CommandItem
+                onSelect={() => go(command("/transactions", "import-csv"))}
+                keywords={["file", "upload"]}
+              >
+                Import CSV
+              </CommandItem>
+              <CommandItem
+                onSelect={() =>
+                  go(command("/subscriptions", "add-subscription"))
+                }
+                keywords={["recurring", "renewal"]}
+              >
+                Add subscription
+              </CommandItem>
+              <CommandItem
+                onSelect={() =>
+                  go(() =>
+                    navigate({ to: "/accounts", search: { add: "choose" } })
+                  )
+                }
+              >
+                Add account
+              </CommandItem>
+              <CommandItem
+                onSelect={() => go(() => setMoving(true))}
+                keywords={["money", "budget", "plan", "cover", "over"]}
+              >
+                Move budget
+              </CommandItem>
+              {runnable.length > 0 && (
+                <CommandItem
+                  onSelect={() => go(syncAll)}
+                  keywords={["refresh", "bank"]}
+                >
+                  Sync now
+                </CommandItem>
+              )}
+              <CommandItem
+                onSelect={() =>
+                  go(() =>
+                    setTheme(
+                      document.documentElement.classList.contains("dark")
+                        ? "light"
+                        : "dark"
+                    )
+                  )
+                }
+                keywords={["dark", "light", "mode", theme]}
+              >
+                Toggle theme
+              </CommandItem>
+            </CommandGroup>
           </CommandList>
+          <div className="hidden items-center gap-4 border-t border-rule px-3 py-2 text-[11px] text-muted-foreground sm:flex">
+            <span>↑↓ choose</span>
+            <span>↵ open</span>
+            <span>/ page search</span>
+            <span>G then a letter to go</span>
+            <span className="ml-auto">esc</span>
+          </div>
         </Command>
       </CommandDialog>
       <MoveMoneyDialog open={moving} onOpenChange={setMoving} />

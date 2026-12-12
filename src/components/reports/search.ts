@@ -14,6 +14,8 @@ export const REPORTS = [
 export type ReportId = (typeof REPORTS)[number]["id"]
 
 export const RANGES = [
+  { id: "this-month", label: "This month" },
+  { id: "last-month", label: "Last month" },
   { id: "3m", label: "Last 3 months" },
   { id: "6m", label: "Last 6 months" },
   { id: "12m", label: "Last 12 months" },
@@ -32,6 +34,8 @@ export type ReportSearch = {
   accounts?: number[]
   /** Spending's drill-down: a group id, or 0 for spending without a category. */
   group?: number
+  /** Selected month or valuation date. */
+  point?: string
 }
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/
@@ -53,6 +57,11 @@ export function validateReportSearch(
     from: range === "custom" ? date(search.from) : undefined,
     to: range === "custom" ? date(search.to) : undefined,
     accounts: accounts.length ? accounts : undefined,
+    point:
+      typeof search.point === "string" &&
+      /^\d{4}-\d{2}(-\d{2})?$/.test(search.point)
+        ? search.point
+        : undefined,
     group:
       search.group !== undefined && Number.isSafeInteger(group) && group >= 0
         ? group
@@ -70,6 +79,10 @@ export function reportQuery(search: ReportSearch): ReportQuery {
     accountIds,
   })
   switch (search.range ?? "12m") {
+    case "this-month":
+      return back(1)
+    case "last-month":
+      return { ...back(2), to: lastDay(addMonths(month, -1)) }
     case "3m":
       return back(3)
     case "6m":

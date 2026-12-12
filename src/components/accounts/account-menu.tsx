@@ -5,9 +5,7 @@ import { toast } from "sonner"
 import { accountQueries, useDeleteAccount, useUpdateAccount } from "./queries"
 import { useAfterClose } from "@/hooks/use-after-close"
 import type { Account } from "@/shared/types"
-import { ImportSchwabDialog } from "./import-schwab-dialog"
 import { ConnectBankDialog } from "@/components/connections/enable-banking/connect-bank-dialog"
-import { ImportCsvDialog } from "@/components/transactions/import-csv-dialog"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -35,11 +33,15 @@ import { Spinner } from "@/components/ui/spinner"
  * account kept by hand), Connect a bank / Disconnect, Close
  * (or Reopen) account, Delete with the transaction count.
  */
-export function AccountMenu({ account }: { account: Account }) {
+export function AccountMenu({
+  account,
+  onImport,
+}: {
+  account: Account
+  onImport: () => void
+}) {
   const [renaming, setRenaming] = useState(false)
-  const [dialog, setDialog] = useState<
-    "import" | "schwab" | "connect" | "delete" | null
-  >(null)
+  const [dialog, setDialog] = useState<"connect" | "delete" | null>(null)
   const update = useUpdateAccount(account.id)
   const after = useAfterClose()
   const investment = account.type === "investment"
@@ -75,20 +77,15 @@ export function AccountMenu({ account }: { account: Account }) {
           </PopoverAnchor>
           <DropdownMenuContent
             align="end"
-            className="w-48"
+            className="w-52"
             onCloseAutoFocus={after.onCloseAutoFocus}
           >
             <DropdownMenuItem onSelect={after.later(() => setRenaming(true))}>
               Rename
             </DropdownMenuItem>
-            {!investment && (
-              <DropdownMenuItem onSelect={() => setDialog("import")}>
-                Import CSV
-              </DropdownMenuItem>
-            )}
-            {investment && !account.provider && (
-              <DropdownMenuItem onSelect={() => setDialog("schwab")}>
-                Import Schwab files
+            {(!investment || !account.provider) && (
+              <DropdownMenuItem onSelect={after.later(onImport)}>
+                {investment ? "Import Schwab files" : "Import CSV"}
               </DropdownMenuItem>
             )}
             {account.provider ? (
@@ -128,16 +125,6 @@ export function AccountMenu({ account }: { account: Account }) {
           />
         </PopoverContent>
       </Popover>
-      <ImportCsvDialog
-        open={dialog === "import"}
-        onOpenChange={(open) => !open && setDialog(null)}
-        accountId={account.id}
-      />
-      <ImportSchwabDialog
-        open={dialog === "schwab"}
-        onOpenChange={(open) => !open && setDialog(null)}
-        account={account}
-      />
       <ConnectBankDialog
         open={dialog === "connect"}
         onOpenChange={(open) => !open && setDialog(null)}
@@ -208,7 +195,9 @@ function DeleteAccount({
               ? "Its transactions are deleted with it."
               : n === 0
                 ? "It has no transactions."
-                : `Its ${n} transaction${n === 1 ? " is" : "s are"} deleted with it.`}
+                : `Its ${n} transaction${n === 1 ? " is" : "s are"} deleted with it.`}{" "}
+            Transfers in other accounts become ordinary transactions. This can’t
+            be undone.
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>

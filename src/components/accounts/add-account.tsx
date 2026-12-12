@@ -5,6 +5,9 @@ import { ChevronRightIcon } from "lucide-react"
 import { TYPE_LABELS, useCreateAccount } from "./queries"
 import type { AccountType } from "@/shared/types"
 import { queries } from "@/lib/api"
+import { ConnectSnapTradeDialog } from "@/components/connections/snaptrade/connect-snaptrade-dialog"
+import { useSnapTradeStatus } from "@/components/connections/snaptrade/use-snaptrade"
+import { QueryState, SkeletonRows } from "@/components/states"
 import { ConnectBankDialog } from "@/components/connections/enable-banking/connect-bank-dialog"
 import { ConnectIbkrDialog } from "@/components/connections/ibkr/connect-ibkr-dialog"
 import { formatAmountInput, parseAmount } from "@/lib/format"
@@ -29,13 +32,6 @@ import {
   InputGroupInput,
 } from "@/components/ui/input-group"
 import {
-  Item,
-  ItemActions,
-  ItemContent,
-  ItemGroup,
-  ItemTitle,
-} from "@/components/ui/item"
-import {
   Select,
   SelectContent,
   SelectItem,
@@ -44,8 +40,9 @@ import {
 } from "@/components/ui/select"
 import { Spinner } from "@/components/ui/spinner"
 
-/** Which step of Add account is open: the three choices, or one of them. */
-export type AddStep = "choose" | "bank" | "ibkr" | "manual"
+/** Which step of Add account is open: the choices, or one of them. */
+export type AddStep =
+  "choose" | "bank" | "ibkr" | "snaptrade" | "manual" | "schwab"
 
 /** The ECB's reference currencies, which florin can convert. */
 const CURRENCIES = [
@@ -90,10 +87,6 @@ const TYPES: AccountType[] = [
   "loan",
 ]
 
-/**
- * Add account: Connect a bank, Connect Interactive Brokers, or Add manually
- * (name, type, current balance with a compact currency select).
- */
 export function AddAccountDialog({
   step,
   onStepChange,
@@ -104,48 +97,77 @@ export function AddAccountDialog({
   const close = (open: boolean) => {
     if (!open) onStepChange(null)
   }
+  const manual = step === "manual" || step === "schwab"
+  if (step === "snaptrade") return <AddBrokerage onOpenChange={close} />
   return (
     <>
-      <Dialog
-        open={step === "choose" || step === "manual"}
-        onOpenChange={close}
-      >
-        <DialogContent className="sm:max-w-md">
+      <Dialog open={step === "choose" || manual} onOpenChange={close}>
+        <DialogContent
+          className="max-h-[90dvh] overflow-y-auto sm:max-w-md"
+          aria-describedby={undefined}
+        >
           <DialogHeader>
             <DialogTitle>
-              {step === "manual" ? "Add manually" : "Add account"}
+              {step === "schwab"
+                ? "Add a Schwab file account"
+                : manual
+                  ? "Add manually"
+                  : "Add account"}
             </DialogTitle>
           </DialogHeader>
-          {step === "manual" ? (
+          {manual ? (
             <ManualForm
+              schwab={step === "schwab"}
               onDone={() => onStepChange(null)}
               onBack={() => onStepChange("choose")}
             />
           ) : (
-            <ItemGroup className="gap-1">
+            <div className="divide-y">
               {(
                 [
-                  ["bank", "Connect a bank"],
-                  ["ibkr", "Connect Interactive Brokers"],
-                  ["manual", "Add manually"],
+                  [
+                    "manual",
+                    "Add manually",
+                    "Start with a balance or import a CSV.",
+                  ],
+                  [
+                    "bank",
+                    "Connect a bank",
+                    "Bring in bank transactions with Enable Banking.",
+                  ],
+                  [
+                    "snaptrade",
+                    "Schwab, tastytrade and more",
+                    "Link a brokerage account through SnapTrade.",
+                  ],
+                  [
+                    "schwab",
+                    "Schwab files",
+                    "Create a USD investment account for your exports.",
+                  ],
+                  [
+                    "ibkr",
+                    "Interactive Brokers",
+                    "Pull end-of-day reports with IBKR Flex.",
+                  ],
                 ] as const
-              ).map(([next, label]) => (
-                <Item key={next} variant="outline" asChild>
-                  <button
-                    type="button"
-                    onClick={() => onStepChange(next)}
-                    className="text-left"
-                  >
-                    <ItemContent>
-                      <ItemTitle>{label}</ItemTitle>
-                    </ItemContent>
-                    <ItemActions>
-                      <ChevronRightIcon className="size-4 text-muted-foreground" />
-                    </ItemActions>
-                  </button>
-                </Item>
+              ).map(([next, label, detail]) => (
+                <button
+                  key={next}
+                  type="button"
+                  onClick={() => onStepChange(next)}
+                  className="flex w-full items-center justify-between gap-4 py-3 text-left outline-none hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  <span className="space-y-1">
+                    <span className="block font-medium">{label}</span>
+                    <span className="block text-sm text-muted-foreground">
+                      {detail}
+                    </span>
+                  </span>
+                  <ChevronRightIcon className="size-4 shrink-0 text-muted-foreground" />
+                </button>
               ))}
-            </ItemGroup>
+            </div>
           )}
         </DialogContent>
       </Dialog>
@@ -155,14 +177,60 @@ export function AddAccountDialog({
   )
 }
 
-function ManualForm({
+function AddBrokerage({
+  onOpenChange,
+}: {
+  onOpenChange: (open: boolean) => void
+}) {
+  const status = useSnapTradeStatus()
+  if (status.data)
+    return (
+      <ConnectSnapTradeDialog
+        open
+        onOpenChange={onOpenChange}
+        mode={status.data.keys.set ? "link" : "connect"}
+        linkedExternalIds={status.data.accounts.map((a) => a.externalId)}
+      />
+    )
+  return (
+    <Dialog open onOpenChange={onOpenChange}>
+      <DialogContent aria-describedby={undefined}>
+        <DialogHeader>
+          <DialogTitle>SnapTrade</DialogTitle>
+        </DialogHeader>
+        <QueryState
+          query={status}
+          error="Couldn't load your linked brokerages."
+          skeleton={<SkeletonRows rows={2} />}
+        >
+          {() => null}
+        </QueryState>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+function ManualForm(props: ManualProps) {
+  const settings = useQuery(queries.settings())
+  return (
+    <QueryState
+      query={settings}
+      error="Couldn't load your budget currency."
+      skeleton={<SkeletonRows rows={3} />}
+    >
+      {({ currency }) => <AccountForm {...props} budgetCurrency={currency} />}
+    </QueryState>
+  )
+}
+
+type ManualProps = { schwab: boolean; onDone: () => void; onBack: () => void }
+
+function AccountForm({
+  schwab,
+  budgetCurrency,
   onDone,
   onBack,
-}: {
-  onDone: () => void
-  onBack: () => void
-}) {
-  const budgetCurrency = useQuery(queries.settings()).data?.currency ?? "EUR"
+}: ManualProps & { budgetCurrency: string }) {
   const create = useCreateAccount()
   const navigate = useNavigate()
   const currencies = [
@@ -173,9 +241,9 @@ function ManualForm({
   const form = useForm({
     defaultValues: {
       name: "",
-      type: "checking" as AccountType,
+      type: (schwab ? "investment" : "checking") as AccountType,
       balance: "",
-      currency: budgetCurrency,
+      currency: schwab ? "USD" : budgetCurrency,
     },
     onSubmit: async ({ value, formApi }) => {
       const owed = value.type === "credit" || value.type === "loan"
@@ -315,9 +383,18 @@ function ManualForm({
                     </InputGroupAddon>
                   </InputGroup>
                   <FieldError>{field.state.meta.errors.join(", ")}</FieldError>
-                  {currency !== budgetCurrency && (
+                  <p className="text-sm text-muted-foreground">
+                    {currency !== budgetCurrency ||
+                    type === "investment" ||
+                    type === "loan"
+                      ? "Tracking only · not part of the budget"
+                      : "Included in your budget"}
+                  </p>
+                  {schwab && (
                     <p className="text-sm text-muted-foreground">
-                      Tracking only: not part of the budget
+                      {type === "investment" && currency === "USD"
+                        ? "Leave the balance blank if you’ll import positions."
+                        : "Schwab files require a USD investment account."}
                     </p>
                   )}
                 </Field>

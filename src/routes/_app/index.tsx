@@ -1,22 +1,26 @@
-import { useQuery } from "@tanstack/react-query"
+import { keepPreviousData, useQuery } from "@tanstack/react-query"
 import { Link, createFileRoute } from "@tanstack/react-router"
-import { AccountsList } from "@/components/overview/accounts-list"
-import { live } from "@/components/overview/live"
-import { NeedsAttention } from "@/components/overview/needs-attention"
-import { NetWorth } from "@/components/overview/net-worth"
-import { ActivityFeed } from "@/components/activity/activity-feed"
+import { useState } from "react"
 import { ConnectBankDialog } from "@/components/connections/enable-banking/connect-bank-dialog"
+import { live } from "@/components/overview/live"
+import { period, dateline } from "@/components/overview/month-review"
+import { NetWorth } from "@/components/overview/net-worth"
 import { SpendingThisMonth } from "@/components/overview/spending-this-month"
 import { ThisMonth } from "@/components/overview/this-month"
 import { Page } from "@/components/page"
+import { QueryState, SkeletonChart } from "@/components/states"
 import { RenewalsEntry } from "@/components/subscriptions/renewals-entry"
-import { EmptyState } from "@/components/states"
 import { Button } from "@/components/ui/button"
-import { Card, CardContent } from "@/components/ui/card"
-import { Separator } from "@/components/ui/separator"
 import { queries } from "@/lib/api"
+import { currentMonth, formatMonth } from "@/lib/format"
 
 export const Route = createFileRoute("/_app/")({
+  validateSearch: (raw: Record<string, unknown>): { through?: string } => ({
+    through:
+      typeof raw.through === "string" && /^\d{4}-\d{2}-\d{2}$/.test(raw.through)
+        ? raw.through
+        : undefined,
+  }),
   loader: ({ context: { queryClient } }) => {
     void queryClient.prefetchQuery(queries.settings())
     void queryClient.prefetchQuery(queries.accounts())
@@ -24,85 +28,119 @@ export const Route = createFileRoute("/_app/")({
   component: Overview,
 })
 
-/**
- * Where the person stands and what changed. Desktop: net worth beside this
- * month and Needs attention, then spending beside accounts, then recent
- * activity. Phone: one column, net worth, Needs attention, activity,
- * spending, accounts. Everything refetches on focus and every 30 s.
- */
 function Overview() {
-  const currency = useQuery(queries.settings()).data?.currency
+  const settings = useQuery(queries.settings())
   const accounts = useQuery({ ...queries.accounts(), ...live })
-
-  if (accounts.data && !accounts.data.length)
-    return (
-      <Page title="Overview">
-        <EmptyState title="Add an account to get started" className="py-24">
-          <Button asChild>
-            <Link to="/accounts" search={{ add: "choose" }}>
-              Add account
-            </Link>
-          </Button>
-          <Button variant="outline" asChild>
-            <Link to="/accounts" search={{ add: "bank" }}>
-              Connect a bank
-            </Link>
-          </Button>
-        </EmptyState>
-      </Page>
-    )
-
-  // Two columns on a desktop: the charts at the left; at the right what
-  // needs the person and what agents changed, above the fold, then accounts.
-  // On a phone one column: net worth, this month and Needs attention,
-  // recent activity, spending, accounts ("contents" lets each card take its
-  // own place in that order).
+  // Share the server's changing day boundary with the plan, even when the
+  // page stays open across midnight and no account balance changes.
+  const daily = useQuery({
+    ...queries.spendingByDay(),
+    ...live,
+    enabled: !!accounts.data?.length,
+  })
+  const month = daily.data?.current.month ?? currentMonth()
+  const { through } = Route.useSearch()
+  const [scrub, setScrub] = useState<{ month: string; day: number } | null>(
+    null
+  )
+  const preview = scrub?.month === month ? scrub.day : null
+  const range = daily.data ? period(daily.data, through) : undefined
+  const report = useQuery({
+    ...queries.spending(range),
+    ...live,
+    enabled: !!range && !!accounts.data?.length,
+    placeholderData: keepPreviousData,
+  })
+  const day = preview ?? Number(range?.to.slice(8))
+  const header = {
+    title: formatMonth(month).replace(/\s*\d{4}$/, ""),
+    dateline:
+      daily.data && accounts.data?.length
+        ? dateline(daily.data, day, report.data?.dataFrom)
+        : undefined,
+  }
+  const navigate = Route.useNavigate()
+  const renewals = (
+    <div className="border-t border-rule pt-5 [&_a.flex]:min-h-11 [&_a.flex]:items-center md:[&_a.flex]:min-h-10 [&_h2]:text-title">
+      <RenewalsEntry />
+    </div>
+  )
   return (
-    <Page title="Overview">
-      {currency && (
-        <div className="flex flex-col gap-6 lg:grid lg:grid-cols-12 lg:items-start">
-          <div className="contents lg:col-span-8 lg:flex lg:flex-col lg:gap-6">
-            <div className="order-1">
-              <NetWorth currency={currency} />
-            </div>
-            <div className="order-4">
-              <SpendingThisMonth currency={currency} />
-            </div>
-          </div>
-          <div className="contents lg:col-span-4 lg:flex lg:flex-col lg:gap-6">
-            <Card className="order-2 gap-0 py-5 shadow-none">
-              <CardContent className="flex flex-col gap-5 px-5">
-                <ThisMonth currency={currency} />
-                <Separator />
-                <NeedsAttention />
-              </CardContent>
-            </Card>
-            <Card className="order-3 gap-0 pt-5 pb-3 shadow-none">
-              <CardContent className="px-5">
-                <RenewalsEntry />
-              </CardContent>
-            </Card>
-            <Card className="order-3 gap-0 pt-5 pb-2 shadow-none">
-              <CardContent className="flex flex-col gap-1 px-5">
-                <div className="flex items-center justify-between">
-                  <h2 className="text-sm font-medium">Recent activity</h2>
-                  <Link
-                    to="/activity"
-                    className="text-sm text-muted-foreground hover:text-foreground"
-                  >
-                    View all
+    <Page {...header} width="wide">
+      <QueryState
+        query={accounts}
+        skeleton={<SkeletonChart />}
+        error="Couldn’t load accounts."
+      >
+        {(all) =>
+          all.length === 0 ? (
+            <div className="w-full max-w-xl space-y-10 py-12">
+              <h2 className="text-headline">Add your first account</h2>
+              <div className="flex flex-wrap gap-2">
+                <Button asChild>
+                  <Link to="/accounts" search={{ add: "choose" }}>
+                    Add account
                   </Link>
-                </div>
-                <ActivityFeed limit={6} compact />
-              </CardContent>
-            </Card>
-            <div className="order-5">
-              <AccountsList currency={currency} />
+                </Button>
+                <Button asChild variant="outline">
+                  <Link to="/accounts" search={{ add: "bank" }}>
+                    Connect a bank
+                  </Link>
+                </Button>
+              </div>
+              {renewals}
             </div>
-          </div>
-        </div>
-      )}
-      {/* Renew in Needs attention comes back here from the bank. */}
+          ) : (
+            <QueryState
+              query={settings}
+              skeleton={<SkeletonChart />}
+              error="Couldn’t load currency settings."
+            >
+              {({ currency }) => (
+                <div className="grid w-full gap-8 pt-3 lg:grid-cols-[minmax(0,2fr)_minmax(17rem,1fr)] xl:gap-12">
+                  <QueryState
+                    query={daily}
+                    skeleton={<SkeletonChart height={360} />}
+                    error="Couldn’t load daily spending."
+                  >
+                    {(data) => (
+                      <SpendingThisMonth
+                        key={data.current.month}
+                        data={data}
+                        currency={currency}
+                        day={day}
+                        preview={preview}
+                        setPreview={(value) =>
+                          setScrub(
+                            value === null ? null : { month, day: value }
+                          )
+                        }
+                        report={report}
+                        onChange={(date) =>
+                          void navigate({
+                            search: { through: date },
+                            replace: true,
+                            resetScroll: false,
+                          })
+                        }
+                      />
+                    )}
+                  </QueryState>
+                  <aside className="flex min-w-0 flex-col gap-6 border-t border-rule pt-5 lg:border-t-0 lg:border-l lg:pt-0 lg:pl-8 xl:pl-10">
+                    <ThisMonth
+                      currency={currency}
+                      month={month}
+                      elapsed={daily.data?.current.days.length}
+                    />
+                    {renewals}
+                    <NetWorth currency={currency} accounts={all} />
+                  </aside>
+                </div>
+              )}
+            </QueryState>
+          )
+        }
+      </QueryState>
       <ConnectBankDialog open={false} onOpenChange={() => {}} />
     </Page>
   )

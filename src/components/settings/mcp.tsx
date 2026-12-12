@@ -178,21 +178,30 @@ export function McpEndpointRow() {
   )
 }
 
-/** The whole MCP section of Settings › Connections. */
+/** Settings › Connections › Assistants: the MCP endpoint and its access tokens. */
 export function McpSettings() {
   const tokens = useQuery(queries.mcpTokens())
   const [creating, setCreating] = useState(false)
   return (
-    <SettingsSection id="mcp" title="MCP">
-      <McpEndpointRow />
-      <SettingsRow title="Access tokens">
-        {tokens.data?.items.length === 0 && <Aside>None yet</Aside>}
+    <SettingsSection
+      id="mcp"
+      title="Assistants"
+      aside="MCP"
+      action={
         <Button variant="outline" size="sm" onClick={() => setCreating(true)}>
           New token
         </Button>
-      </SettingsRow>
+      }
+    >
+      <McpEndpointRow />
       {tokens.data ? (
-        tokens.data.items.map((t) => <TokenRow key={t.id} token={t} />)
+        tokens.data.items.length ? (
+          tokens.data.items.map((t) => <TokenRow key={t.id} token={t} />)
+        ) : (
+          <SettingsRow title="Access tokens">
+            <Aside>None yet</Aside>
+          </SettingsRow>
+        )
       ) : (
         <Skeleton className="my-3 h-8" />
       )}
@@ -212,7 +221,7 @@ function TokenRow({ token }: { token: McpToken }) {
   })
   return (
     <SettingsRow
-      title={<span className="truncate pl-4 font-normal">{token.name}</span>}
+      title={<span className="truncate font-normal">{token.name}</span>}
       className="min-h-12 py-2"
     >
       <span className="hidden truncate text-sm text-muted-foreground sm:inline">

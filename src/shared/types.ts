@@ -287,7 +287,16 @@ export type Transaction = {
   balance?: number
 }
 
+export type TransactionScope =
+  "spending" | "income" | "goal" | "budget" | "cash"
+
 export type TransactionFilter = {
+  /** Look up one deep-linked row within the rest of the filter. */
+  transactionId?: number
+  /** Restrict entries and totals to the rows behind a report or budget figure. */
+  scope?: TransactionScope
+  /** A report's selected accounts. Empty or absent means all accounts. */
+  accountIds?: number[]
   accountId?: number
   categoryId?: number
   /** Any of these categories. */

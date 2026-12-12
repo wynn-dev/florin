@@ -61,13 +61,22 @@ export function assignDelta(
         }
       : group
   )
+  const categories = groups.flatMap((g) => g.categories)
   return {
     ...month,
+    goal: month.goal && {
+      ...month.goal,
+      planned: categories.reduce(
+        (sum, c) => sum + (c.outsideGoal ? 0 : c.budgeted),
+        0
+      ),
+    },
     budgeted: month.budgeted + delta,
     available: month.available + delta,
-    overspent: groups
-      .flatMap((g) => g.categories)
-      .reduce((sum, c) => sum + Math.max(0, -c.available), 0),
+    overspent: categories.reduce(
+      (sum, c) => sum + Math.max(0, -c.available),
+      0
+    ),
     toBudget: month.toBudget - delta,
     groups,
   }
@@ -121,6 +130,15 @@ export type Move = {
   amount: number
 }
 
+export function previewMove(month: BudgetMonth, move: Move): BudgetMonth {
+  let next = month
+  if (move.fromCategoryId !== null)
+    next = assignDelta(next, move.fromCategoryId, -move.amount)
+  if (move.toCategoryId !== null)
+    next = assignDelta(next, move.toCategoryId, move.amount)
+  return next
+}
+
 function postMove(month: string, move: Move | Move[]) {
   return api<BudgetMonth>(`/budget/${month}/move`, {
     method: "POST",
@@ -138,14 +156,7 @@ export function useMoveMoney(month: string) {
     mutationFn: ({ toast: _, ...move }: Move & { toast?: string }) =>
       postMove(month, move),
     onMutate: async (move) => ({
-      rollback: await patchMonth(client, month, (m) => {
-        let next = m
-        if (move.fromCategoryId !== null)
-          next = assignDelta(next, move.fromCategoryId, -move.amount)
-        if (move.toCategoryId !== null)
-          next = assignDelta(next, move.toCategoryId, move.amount)
-        return next
-      }),
+      rollback: await patchMonth(client, month, (m) => previewMove(m, move)),
     }),
     onSuccess: (_month, move) => {
       if (!move.toast) return
@@ -167,7 +178,7 @@ export function useMoveMoney(month: string) {
     },
     onError: (error, _move, context) => {
       context?.rollback()
-      toast.error(`Couldn't move money: ${error.message}`)
+      toast.error(`Couldn't move budget: ${error.message}`)
     },
     onSettled: () => invalidateBudget(client),
   })
@@ -265,6 +276,8 @@ export function useCategoryEdit<T>(
         invalidateBudget(client),
         client.invalidateQueries({ queryKey: ["categories"] }),
         client.invalidateQueries({ queryKey: ["transactions"] }),
+        // Reports, and Home's breakdown with them, group spending by category.
+        client.invalidateQueries({ queryKey: ["reports"] }),
       ]),
   })
 }

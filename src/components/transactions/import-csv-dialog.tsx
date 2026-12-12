@@ -25,12 +25,10 @@ import { importCsv, invalidateAfterEdit, previewCsv, qs } from "./queries"
 import type { CsvPreview } from "@/shared/import"
 import type { CsvMapping, TransactionPage } from "@/shared/types"
 
-type Step = "file" | "map" | "review"
+type Step = "file" | "review"
 
 /**
- * CSV import in three steps: the file and the account; the columns (florin
- * guesses them) with the first rows; then "214 new, 12 already in florin"
- * and Import, with Undo in the toast.
+ * Choose a destination and file, then review the mapping and totals together.
  */
 export function ImportCsvDialog({
   open,
@@ -44,7 +42,7 @@ export function ImportCsvDialog({
 }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="min-w-0 gap-0 p-0 sm:max-w-3xl">
+      <DialogContent className="flex max-h-[92dvh] min-w-0 flex-col gap-0 p-0 sm:max-w-3xl">
         {open && (
           <ImportFlow
             defaultAccountId={accountId}
@@ -68,7 +66,10 @@ function ImportFlow({
     (a) => !a.closed && a.type !== "investment"
   )
   const [step, setStep] = useState<Step>("file")
-  const [accountId, setAccountId] = useState(defaultAccountId)
+  const [accountId, setAccountId] = useState(
+    accounts.find((a) => a.id === defaultAccountId)?.id
+  )
+  const account = accounts.find((a) => a.id === accountId)
   const [file, setFile] = useState<{ name: string; text: string } | null>(null)
   const [preview, setPreview] = useState<CsvPreview | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -127,28 +128,34 @@ function ImportFlow({
   })
 
   const remap = (patch: Partial<CsvMapping>) => {
-    if (!preview) return
+    if (!preview || read.isPending || run.isPending) return
     const mapping = { ...preview.mapping, ...patch }
-    setPreview({ ...preview, mapping })
+    setPreview({ ...preview, mapping, added: null, skipped: null, error: null })
     read.mutate({ mapping })
   }
 
   return (
     <>
-      <DialogHeader className="px-6 pt-5 pb-4">
-        <DialogTitle className="text-base">Import CSV</DialogTitle>
-        <p className="text-sm text-muted-foreground">
+      <DialogHeader className="shrink-0 px-4 pt-5 pr-12 pb-4 text-left sm:px-6">
+        <DialogTitle className="text-lg">
           {step === "file"
-            ? "Step 1 of 3"
-            : step === "map"
-              ? "Step 2 of 3"
-              : "Step 3 of 3"}
-        </p>
+            ? "Import CSV"
+            : `Review import · ${account?.name ?? "Account unavailable"}`}
+        </DialogTitle>
+        {step === "review" && (
+          <p className="truncate text-sm text-muted-foreground">
+            {file?.name} · {account?.currency}
+          </p>
+        )}
       </DialogHeader>
-
-      <div className="min-w-0 px-6 pb-6">
-        {step === "file" && (
-          <div className="flex flex-col gap-5">
+      <div className="min-h-0 overflow-y-auto px-4 pb-5 sm:px-6">
+        {!accounts.length && (
+          <p className="text-muted-foreground">
+            Add an open, non-investment account before importing a CSV.
+          </p>
+        )}
+        {step === "file" && accounts.length > 0 && (
+          <div className="flex flex-col gap-5" inert={read.isPending}>
             <DropZone
               file={file?.name ?? null}
               onFile={(name, text) => {
@@ -163,6 +170,7 @@ function ImportFlow({
                 value={accountId?.toString() ?? ""}
                 onValueChange={(v) => {
                   setAccountId(Number(v))
+                  setError(null)
                   setPreview(null)
                 }}
               >
@@ -172,7 +180,7 @@ function ImportFlow({
                 <SelectContent>
                   {accounts.map((a) => (
                     <SelectItem key={a.id} value={a.id.toString()}>
-                      {a.name}
+                      {a.name} · {a.currency}
                     </SelectItem>
                   ))}
                 </SelectContent>
@@ -181,74 +189,69 @@ function ImportFlow({
           </div>
         )}
 
-        {step === "map" && preview && (
-          <MapColumns preview={preview} onChange={remap} />
-        )}
-
         {step === "review" && preview && (
-          <div className="flex flex-col gap-1.5 pt-2 pb-4">
-            <p className="text-2xl font-semibold tabular-nums">
-              {preview.added} new
-              {preview.skipped ? (
-                <span className="text-muted-foreground">
-                  , {preview.skipped} already in florin
-                </span>
-              ) : null}
-            </p>
-            <p className="text-sm text-muted-foreground">
-              {file?.name} into {accounts.find((a) => a.id === accountId)?.name}
-              {preview.skipped ? ", skipping what's already there" : ""}
-            </p>
+          <div inert={read.isPending || run.isPending}>
+            <MapColumns preview={preview} onChange={remap} />
           </div>
         )}
       </div>
-
-      <DialogFooter className="mx-0 mb-0 flex-row items-center rounded-b-xl border-t bg-muted/40 px-6 py-3 sm:justify-between">
-        <span role="alert" className="min-w-0 truncate text-sm text-negative">
-          {error ?? (step === "map" ? preview?.error : null)}
-        </span>
-        <div className="flex shrink-0 gap-2">
-          {step !== "file" && (
+      <DialogFooter className="mx-0 mb-0 flex-row flex-wrap items-center justify-between gap-2 rounded-b-xl border-t bg-background px-4 py-3 sm:justify-between sm:px-6">
+        {(error || preview?.error) && (
+          <p
+            role="alert"
+            className="max-h-24 w-full overflow-auto text-sm break-words text-negative"
+          >
+            {error || preview?.error}
+          </p>
+        )}
+        {step === "review" && preview && (
+          <>
             <Button
-              variant="outline"
-              onClick={() => setStep(step === "review" ? "map" : "file")}
+              variant="ghost"
+              disabled={read.isPending || run.isPending}
+              onClick={() => {
+                setStep("file")
+                setError(null)
+                setPreview(null)
+              }}
             >
               Back
             </Button>
-          )}
-          {step === "file" && (
-            <Button
-              disabled={!file || accountId === undefined || read.isPending}
-              onClick={() =>
-                read.mutate(
-                  { mapping: preview?.mapping },
-                  { onSuccess: () => setStep("map") }
-                )
-              }
+            <span
+              aria-live="polite"
+              className="text-sm text-muted-foreground tabular-nums"
             >
-              {read.isPending && <Spinner />}
-              Next
-            </Button>
-          )}
-          {step === "map" && (
-            <Button
-              disabled={!preview || preview.added === null || read.isPending}
-              onClick={() => setStep("review")}
-            >
-              {read.isPending && <Spinner />}
-              Next
-            </Button>
-          )}
-          {step === "review" &&
-            (preview?.added ? (
-              <Button disabled={run.isPending} onClick={() => run.mutate()}>
-                {run.isPending && <Spinner />}
-                Import {preview.added}
-              </Button>
-            ) : (
+              {read.isPending
+                ? "Checking…"
+                : preview.skipped
+                  ? `${preview.skipped} already imported`
+                  : `${preview.rows} ${preview.rows === 1 ? "row" : "rows"}`}
+            </span>
+            {preview.added === 0 ? (
               <Button onClick={onDone}>Done</Button>
-            ))}
-        </div>
+            ) : (
+              <Button
+                disabled={
+                  !account || !preview.added || read.isPending || run.isPending
+                }
+                onClick={() => run.mutate()}
+              >
+                {run.isPending && <Spinner />}Import {preview.added ?? ""}
+              </Button>
+            )}
+          </>
+        )}
+        {step === "file" && (
+          <Button
+            className="ml-auto"
+            disabled={!file || !account || read.isPending}
+            onClick={() =>
+              read.mutate({}, { onSuccess: () => setStep("review") })
+            }
+          >
+            {read.isPending && <Spinner />}Review import
+          </Button>
+        )}
       </DialogFooter>
     </>
   )
@@ -287,7 +290,7 @@ function DropZone({
     >
       {file ? (
         <>
-          <span className="font-medium">{file}</span>
+          <span className="max-w-full truncate px-4 font-medium">{file}</span>
           <span className="text-muted-foreground">Choose another file</span>
         </>
       ) : (
@@ -370,7 +373,7 @@ function MapColumns({
 
   return (
     <div className="flex min-w-0 flex-col gap-5">
-      <div className="grid grid-cols-2 gap-x-3 gap-y-4 sm:grid-cols-4">
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         <ColumnSelect
           id="map-date"
           label="Date"
@@ -421,7 +424,7 @@ function MapColumns({
           optional
           onChange={(notes) => onChange({ notes })}
         />
-        <Field className="col-span-2 sm:col-span-1">
+        <Field className="col-span-2">
           <FieldLabel>Amount</FieldLabel>
           <ToggleGroup
             type="single"
@@ -546,9 +549,6 @@ function MapColumns({
           </tbody>
         </table>
       </div>
-      <p className="text-sm text-muted-foreground tabular-nums">
-        {preview.rows} {preview.rows === 1 ? "row" : "rows"} in the file
-      </p>
     </div>
   )
 }

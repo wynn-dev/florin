@@ -73,7 +73,7 @@ export function SubscriptionsPage({
   return (
     <Page
       title="Subscriptions"
-      parent={{ label: "Overview", to: "/" }}
+      parent={{ label: "Home", to: "/" }}
       actions={
         <Button size="sm" onClick={() => onOpenChange("new")}>
           <PlusIcon />
@@ -153,9 +153,7 @@ function Content({
         </>
       ) : (
         <div className="flex flex-col gap-1 pt-2">
-          <p className="text-2xl font-semibold tracking-tight">
-            Nothing tracked yet
-          </p>
+          <p className="text-headline">Nothing tracked yet</p>
           <p className="text-sm text-muted-foreground">
             {data.suggestions.length
               ? "Start with what Florin found in your transactions, or add one."
@@ -208,7 +206,7 @@ function Summary({ data, count }: { data: Subscriptions; count: number }) {
   return (
     <section className="flex flex-col gap-1.5 pt-2" aria-label="Cost">
       <p className="flex flex-wrap items-baseline gap-x-2">
-        <span className="text-4xl font-semibold tracking-tight tabular-nums">
+        <span className="text-display">
           {lead.approximate && (
             <span className="mr-1 font-normal text-muted-foreground">≈</span>
           )}
@@ -216,10 +214,7 @@ function Summary({ data, count }: { data: Subscriptions; count: number }) {
         </span>
         {!total &&
           data.totals.slice(1).map((t) => (
-            <span
-              key={t.currency}
-              className="text-2xl font-semibold tracking-tight tabular-nums"
-            >
+            <span key={t.currency} className="text-figure">
               <span className="mr-1 font-normal text-muted-foreground">+</span>
               {formatMoney(t.monthly, t.currency)}
             </span>

@@ -1,5 +1,5 @@
 import { useState } from "react"
-import { keepPreviousData, useQuery } from "@tanstack/react-query"
+import { useQuery } from "@tanstack/react-query"
 import { ChevronsUpDownIcon, PlusIcon } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { queries } from "@/lib/api"
@@ -44,11 +44,11 @@ export function PayeePicker({
   const [open, setOpen] = useState(false)
   const [search, setSearch] = useState("")
   const term = search.trim()
-  const payees = useQuery({
+  const query = useQuery({
     ...queries.payees({ search: term, limit: 50 }),
     enabled: open,
-    placeholderData: keepPreviousData,
-  }).data?.items
+  })
+  const payees = query.data?.items
   const exact = payees?.some((p) => p.name.toLowerCase() === term.toLowerCase())
 
   const pick = (choice: PayeeChoice) => {
@@ -58,10 +58,17 @@ export function PayeePicker({
   }
 
   return (
-    <Popover open={open} onOpenChange={setOpen}>
+    <Popover
+      open={open}
+      onOpenChange={(next) => {
+        setOpen(next)
+        if (!next) setSearch("")
+      }}
+    >
       <PopoverTrigger asChild>
         <Button
           id={id}
+          type="button"
           variant="outline"
           role="combobox"
           aria-expanded={open}
@@ -76,20 +83,37 @@ export function PayeePicker({
       </PopoverTrigger>
       <PopoverContent
         align="start"
-        className="w-(--radix-popover-trigger-width) min-w-64 p-0"
+        className="max-h-(--radix-popover-content-available-height) w-(--radix-popover-trigger-width) min-w-64 p-0"
       >
         <Command shouldFilter={false}>
           <CommandInput
+            aria-label="Search or add a payee"
             placeholder="Search or add a payee"
             value={search}
             onValueChange={setSearch}
           />
           <CommandList>
-            {term === "" && <CommandEmpty>No payees yet.</CommandEmpty>}
+            {query.isPending && <CommandEmpty>Searching…</CommandEmpty>}
+            {query.isError && (
+              <CommandEmpty>
+                Couldn’t load payees.{" "}
+                <Button
+                  type="button"
+                  variant="link"
+                  onClick={() => void query.refetch()}
+                >
+                  Retry
+                </Button>
+              </CommandEmpty>
+            )}
+            {payees && term === "" && (
+              <CommandEmpty>No payees yet.</CommandEmpty>
+            )}
             {payees && payees.length > 0 && (
               <CommandGroup>
                 {payees.map((p) => (
                   <CommandItem
+                    className="max-md:min-h-10"
                     key={p.id}
                     value={`payee-${p.id}`}
                     data-checked={value?.id === p.id}
@@ -100,7 +124,7 @@ export function PayeePicker({
                 ))}
               </CommandGroup>
             )}
-            {term !== "" && !exact && (
+            {payees && term !== "" && !exact && (
               <CommandGroup>
                 <CommandItem
                   value="create"

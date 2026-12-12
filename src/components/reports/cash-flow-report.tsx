@@ -1,78 +1,24 @@
-import { keepPreviousData, useQuery } from "@tanstack/react-query"
-import { Headline, ReportFrame, useChartHeight } from "./report-frame"
-import { ReportTable } from "./report-table"
+import { useQuery } from "@tanstack/react-query"
+import { ReportFrame } from "./report-frame"
+import { FlowExplorer } from "./flow-explorer"
+import type { ExplorerProps } from "./report-frame"
 import type { ReportColumn } from "./report-table"
-import type { CashFlowMonth, ReportQuery } from "@/shared/reports"
-import { Bars } from "@/components/charts"
+import type { CashFlowMonth } from "@/shared/reports"
 import { Money } from "@/components/money"
 import { queries } from "@/lib/api"
-import { formatDate, formatMoney, formatMonth } from "@/lib/format"
+import { formatMoney } from "@/lib/format"
 
-/**
- * Net money into the cash accounts per month, above or below zero, with their
- * balances. In and Out leave out transfers to and from the other accounts
- * (paying a card, investing), which have their own column.
- */
-export function CashFlowReport({
-  query,
-  currency,
-}: {
-  query: ReportQuery
-  currency: string
-}) {
-  const result = useQuery({
-    ...queries.cashFlow(query),
-    placeholderData: keepPreviousData,
-  })
-  const height = useChartHeight()
+export function CashFlowReport(props: ExplorerProps) {
+  const result = useQuery(queries.cashFlow(props.query))
   return (
     <ReportFrame query={result}>
-      {(report) => {
-        const net = sum(report.months.map((m) => m.net))
-        const first = report.months[0]
-        const last = report.months.at(-1)!
-        return (
-          <>
-            <Headline
-              label="Net cash flow"
-              value={formatMoney(net, currency, { signed: true })}
-              detail={`Cash accounts ${formatMoney(first.starting, currency)} on ${formatDate(report.from)}, ${formatMoney(last.ending, currency)} on ${formatDate(report.to)}`}
-            />
-            <Bars
-              data={report.months}
-              category="month"
-              series={[{ key: "net", label: "Net" }]}
-              currency={currency}
-              variant="diverging"
-              height={height}
-              tooltipExtra={(row) => [
-                { label: "In", value: formatMoney(row.inflow, currency) },
-                { label: "Out", value: formatMoney(row.outflow, currency) },
-                ...(row.transfers
-                  ? [
-                      {
-                        label: "Transfers",
-                        value: formatMoney(row.transfers, currency, {
-                          signed: true,
-                        }),
-                      },
-                    ]
-                  : []),
-                {
-                  label: "Ending balance",
-                  value: formatMoney(row.ending, currency),
-                },
-              ]}
-            />
-            <ReportTable
-              rows={report.months}
-              rowKey={(m) => m.month}
-              defaultSort={{ id: "month", desc: true }}
-              columns={columns(currency)}
-            />
-          </>
-        )
-      }}
+      {(report) => (
+        <FlowExplorer
+          {...props}
+          report={report}
+          columns={columns(props.currency)}
+        />
+      )}
     </ReportFrame>
   )
 }
@@ -101,12 +47,6 @@ function columns(currency: string): ReportColumn<CashFlowMonth>[] {
   const byMonth = (rows: CashFlowMonth[]) =>
     [...rows].sort((a, b) => a.month.localeCompare(b.month))
   return [
-    {
-      id: "month",
-      header: "Month",
-      value: (m) => m.month,
-      cell: (m) => formatMonth(m.month),
-    },
     money("starting", "Starting", (rows) => byMonth(rows)[0].starting),
     money("inflow", "In", (rows) => sum(rows.map((r) => r.inflow))),
     money("outflow", "Out", (rows) => sum(rows.map((r) => r.outflow))),

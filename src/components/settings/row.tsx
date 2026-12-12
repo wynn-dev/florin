@@ -1,6 +1,7 @@
 import type { ReactNode } from "react"
 import { cn } from "@/lib/utils"
 import { Field, FieldLabel, FieldTitle } from "@/components/ui/field"
+import { Section } from "@/components/page"
 
 /**
  * A settings row: the title at the left, its control at the right, a
@@ -23,7 +24,7 @@ export function SettingsRow({
     <Field
       orientation="horizontal"
       className={cn(
-        "min-h-14 justify-between gap-4 border-b py-3 last:border-b-0 sm:gap-6",
+        "min-h-14 justify-between gap-4 border-b border-rule py-3 last:border-b-0 sm:gap-6",
         className
       )}
     >
@@ -46,29 +47,35 @@ export function SettingsRow({
   )
 }
 
-/** A group of rows under a small heading ("Enable Banking", "MCP"). */
+/**
+ * A group of rows under a serif heading ("Banks", "Assistants"): the page's
+ * Section, so Settings reads like every other page. `id` keeps deep links.
+ */
 export function SettingsSection({
   id,
   title,
+  aside,
   action,
   children,
 }: {
   id?: string
   title?: string
+  /** Muted words beside the title: where it comes from, how often. */
+  aside?: ReactNode
   /** A button at the heading's right, e.g. [New token]. */
   action?: ReactNode
   children: ReactNode
 }) {
   return (
-    <section id={id} className="flex scroll-mt-20 flex-col">
-      {title && (
-        <div className="flex h-10 items-center justify-between gap-4 border-b">
-          <h2 className="text-base font-semibold tracking-tight">{title}</h2>
-          {action}
-        </div>
-      )}
+    <Section
+      id={id}
+      title={title}
+      aside={aside}
+      action={action}
+      className="scroll-mt-20 gap-1"
+    >
       <div className="flex flex-col">{children}</div>
-    </section>
+    </Section>
   )
 }
 

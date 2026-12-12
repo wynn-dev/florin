@@ -7,7 +7,7 @@ import { toast } from "sonner"
 import type { Account } from "@/shared/types"
 import type { BankLink } from "@/shared/enablebanking"
 import type { IbkrStatus } from "@/shared/ibkr"
-import type { SnapTradeStatus } from "@/shared/snaptrade"
+import { snaptradeAccountState } from "./presentation"
 import { cn } from "@/lib/utils"
 import { formatDate, formatDateTime, formatRelative } from "@/lib/format"
 import {
@@ -63,7 +63,7 @@ function IbkrFix({ status }: { status: IbkrStatus }) {
 
 /** "Interactive Brokers · pulled 2 hr ago · Pull now", or the error and its fix. */
 function IbkrLine({ className }: { className?: string }) {
-  const status = useIbkrStatus().data
+  const { data: status, isError } = useIbkrStatus()
   const pull = usePullIbkr()
   const waiting = useUntil(status?.nextPullAllowedAt)
   const running = pull.isPending || status?.running
@@ -75,6 +75,12 @@ function IbkrLine({ className }: { className?: string }) {
       )}
     >
       <span>Interactive Brokers</span>
+      {isError && <span>· Status unavailable</span>}
+      {pull.isError && (
+        <span role="alert" className="text-negative">
+          {pull.error.message}
+        </span>
+      )}
       {status?.lastPullAt && !status.lastError && (
         <>
           <span aria-hidden>·</span>
@@ -105,7 +111,7 @@ function IbkrLine({ className }: { className?: string }) {
           ) : (
             <Button
               variant="link"
-              className="h-auto p-0 text-sm text-foreground"
+              className="h-8 p-0 text-sm text-foreground underline underline-offset-4"
               onClick={() => pull.mutate()}
             >
               Pull now
@@ -117,18 +123,6 @@ function IbkrLine({ className }: { className?: string }) {
   )
 }
 
-function snaptradeAccountState(
-  status: SnapTradeStatus | undefined,
-  accountId: number
-) {
-  const linked = status?.accounts.find((a) => a.id === accountId)
-  const anyAccountError = status?.accounts.some((a) => a.lastError) ?? false
-  const lastSyncAt = linked?.lastSyncAt ?? status?.lastSyncAt ?? null
-  const lastError =
-    linked?.lastError ?? (anyAccountError ? null : (status?.lastError ?? null))
-  return { lastSyncAt, lastError }
-}
-
 /** "SnapTrade · synced 2 hr ago · Sync now", or the error and Open settings. */
 function SnapTradeLine({
   accountId,
@@ -137,7 +131,7 @@ function SnapTradeLine({
   accountId: number
   className?: string
 }) {
-  const status = useSnapTradeStatus().data
+  const { data: status, isError } = useSnapTradeStatus()
   const sync = useSyncSnapTrade()
   const running = sync.isPending || status?.running
   const { lastSyncAt, lastError } = snaptradeAccountState(status, accountId)
@@ -149,10 +143,20 @@ function SnapTradeLine({
       )}
     >
       <span>SnapTrade</span>
-      {lastSyncAt && !lastError && (
+      {sync.isError && (
+        <span role="alert" className="text-negative">
+          {sync.error.message}
+        </span>
+      )}
+      {isError && <span>· Status unavailable</span>}
+      {status && !lastSyncAt && !lastError && <span>· Not synced yet</span>}
+      {lastSyncAt && (
         <>
           <span aria-hidden>·</span>
-          <Relative iso={lastSyncAt} prefix="synced" />
+          <Relative
+            iso={lastSyncAt}
+            prefix={lastError ? "last synced" : "synced"}
+          />
         </>
       )}
       {lastError && (
@@ -180,10 +184,12 @@ function SnapTradeLine({
           ) : (
             <Button
               variant="link"
-              className="h-auto p-0 text-sm text-foreground"
+              className="h-8 p-0 text-sm text-foreground underline underline-offset-4"
               onClick={() => sync.mutate()}
             >
-              Sync now
+              {status.accounts.length > 1
+                ? "Sync all SnapTrade accounts"
+                : "Sync now"}
             </Button>
           )}
         </>
@@ -208,7 +214,6 @@ export function ConnectionLine({
   return (
     <p className={cn("text-sm text-muted-foreground", className)}>
       Manual account
-      {account.closed && " · Closed"}
     </p>
   )
 }
@@ -224,7 +229,8 @@ export function ConnectionState({ account }: { account: Account }) {
 }
 
 function IbkrState() {
-  const status = useIbkrStatus().data
+  const { data: status, isError } = useIbkrStatus()
+  if (isError) return <>IBKR status unavailable</>
   if (status?.lastError)
     return <span className="text-negative">IBKR report failed</span>
   if (status?.lastPullAt)
@@ -233,12 +239,13 @@ function IbkrState() {
 }
 
 function SnapTradeState({ accountId }: { accountId: number }) {
-  const status = useSnapTradeStatus().data
+  const { data: status, isError } = useSnapTradeStatus()
   const { lastSyncAt, lastError } = snaptradeAccountState(status, accountId)
+  if (isError) return <>SnapTrade status unavailable</>
   if (lastError)
     return <span className="text-negative">SnapTrade sync failed</span>
   if (lastSyncAt) return <>SnapTrade · synced {formatRelative(lastSyncAt)}</>
-  return <>SnapTrade</>
+  return <>{status ? "SnapTrade · Not synced yet" : "SnapTrade"}</>
 }
 
 /** The Enable Banking link feeding this account, if any. */
@@ -303,14 +310,13 @@ function BankLine({
     "flex flex-wrap items-center gap-x-1.5 text-sm text-muted-foreground",
     className
   )
-  if (!link)
-    return <p className={line}>Enable Banking{account.closed && " · Closed"}</p>
+  if (!link) return <p className={line}>Enable Banking</p>
 
   const syncing = sync.isPending || link.syncing
   const linkButton = (label: string, onClick: () => void, busy = false) => (
     <Button
       variant="link"
-      className="h-auto p-0 text-sm text-foreground"
+      className="h-8 p-0 text-sm text-foreground underline underline-offset-4"
       disabled={busy}
       onClick={onClick}
     >
