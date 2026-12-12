@@ -27,6 +27,7 @@ describe("tracking without any ledger history", () => {
     expect(data.getSubscriptions()).toEqual({
       today: "2027-02-28",
       currency: "EUR",
+      converted: null,
       subscriptions: [],
       suggestions: [],
       totals: [],
@@ -50,25 +51,28 @@ describe("tracking without any ledger history", () => {
       name: "Daily",
       nextRenewal: "2027-03-31",
     })
-    expect(result.totals).toEqual([
-      {
-        currency: "EUR",
-        monthly: 1199,
-        yearly: 14388,
-        converted: { monthly: 1199, yearly: 14388 },
-      },
-      { currency: "JPY", monthly: 817, yearly: 9800, converted: null },
-    ])
-    data.saveFxRates(null, [{ currency: "JPY", rate: 200, date: "2027-02-27" }])
+    expect(result.converted).toBeNull()
+    data.saveFxRates(null, [{ currency: "JPY", rate: 100, date: "2027-02-27" }])
+    expect(data.getSubscriptions().converted).toEqual({
+      monthly: 2016,
+      yearly: 24188,
+      approximate: true,
+    })
+    expect(result.totals.map((t) => t.currency)).toEqual(["EUR", "JPY"])
+    expect(result.totals).toContainEqual({
+      currency: "EUR",
+      monthly: 1199,
+      yearly: 14388,
+    })
+    expect(result.totals).toContainEqual({
+      currency: "JPY",
+      monthly: 817,
+      yearly: 9800,
+    })
     data.updateSubscription("person", sub.id, { active: false })
     closeDatabase()
     expect(data.getSubscriptions().totals).toEqual([
-      {
-        currency: "JPY",
-        monthly: 817,
-        yearly: 9800,
-        converted: { monthly: 408, yearly: 4900 },
-      },
+      { currency: "JPY", monthly: 817, yearly: 9800 },
     ])
     data.updateSubscription("person", sub.id, {
       cadence: "quarterly",
@@ -82,11 +86,15 @@ describe("tracking without any ledger history", () => {
       nextRenewal: "2027-05-01",
       active: true,
     })
-    expect(data.getSubscriptions().totals).toContainEqual({
+    // The JPY rate is known but the USD rate isn't available until tomorrow.
+    data.saveFxRates(null, [{ currency: "USD", rate: 1.2, date: "2027-03-02" }])
+    const partial = data.getSubscriptions()
+    expect(partial.converted).toBeNull()
+    expect(partial.totals).toHaveLength(2)
+    expect(partial.totals).toContainEqual({
       currency: "USD",
       monthly: 400,
       yearly: 4796,
-      converted: null,
     })
     expect(data.listTransactions().total).toBe(0)
     expect(
@@ -198,12 +206,7 @@ describe("subscription review on an existing budget", () => {
       data.createSubscription("person", { ...film, suggestionKey: film.key })
     ).toThrow(data.InvalidInput)
     expect(data.getSubscriptions().totals).toEqual([
-      {
-        currency: "EUR",
-        monthly: 1199,
-        yearly: 14388,
-        converted: { monthly: 1199, yearly: 14388 },
-      },
+      { currency: "EUR", monthly: 1199, yearly: 14388 },
     ])
     data.updateSubscription("person", sub.id, { active: false, name: "Songs" })
     closeDatabase()
