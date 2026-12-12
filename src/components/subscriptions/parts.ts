@@ -56,9 +56,9 @@ export function renewalsBetween(
 
 /**
  * All active subscriptions' cost as one figure: exact when they share a
- * currency, else the server's estimate in the budget's currency at today's
- * rates (`approximate`); null when nothing is tracked or a rate is missing,
- * so nothing is summed across currencies without one.
+ * currency, else in the budget's currency at today's rates (`approximate`);
+ * null when nothing is tracked or a rate is missing, so nothing is summed
+ * across currencies without one.
  */
 export function combinedTotal(data: Subscriptions): {
   monthly: number
@@ -69,24 +69,25 @@ export function combinedTotal(data: Subscriptions): {
   const [only, ...rest] = data.totals
   if (!only) return null
   if (!rest.length) return { ...only, approximate: false }
-  return data.converted
-    ? { ...data.converted, currency: data.currency, approximate: true }
-    : null
+  let monthly = 0
+  let yearly = 0
+  for (const t of data.totals) {
+    if (!t.converted) return null
+    monthly += t.converted.monthly
+    yearly += t.converted.yearly
+  }
+  return { monthly, yearly, currency: data.currency, approximate: true }
 }
 
 /**
- * Roughly how much one minor unit of `currency` is in the budget's currency,
- * read back from the server's estimate (1 when unknown). Only for scaling the
- * strip's marks, never for a figure.
+ * How much one minor unit of `currency` is in the budget's currency at
+ * today's rate (1 when unknown). Only for scaling the strip's marks.
  */
 export function scaleOf(data: Subscriptions, currency: string): number {
-  if (currency === data.currency || !data.converted) return 1
-  const home = data.totals.find((t) => t.currency === data.currency)
-  const foreign = data.totals
-    .filter((t) => t.currency !== data.currency)
-    .reduce((sum, t) => sum + t.monthly, 0)
-  const rate = (data.converted.monthly - (home?.monthly ?? 0)) / foreign
-  return Number.isFinite(rate) && rate > 0 ? rate : 1
+  const total = data.totals.find((t) => t.currency === currency)
+  return total?.converted && total.yearly
+    ? total.converted.yearly / total.yearly
+    : 1
 }
 
 /**
