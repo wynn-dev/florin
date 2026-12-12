@@ -50,6 +50,7 @@ export function ReportTable<T extends RowData>({
   rows,
   columns,
   rowKey,
+  selectedKey,
   defaultSort,
   sections,
   onRowClick,
@@ -58,6 +59,7 @@ export function ReportTable<T extends RowData>({
   rows: T[]
   columns: ReportColumn<T>[]
   rowKey: (row: T) => string | number
+  selectedKey?: string | number
   defaultSort: { id: string; desc: boolean }
   sections?: { label: string; rows: (row: T) => boolean }[]
   onRowClick?: (row: T) => void
@@ -91,7 +93,7 @@ export function ReportTable<T extends RowData>({
     : [{ label: null, rows: sorted }]
 
   return (
-    <Table className="text-sm">
+    <Table className="text-sm max-md:[&_tr>:first-child]:sticky max-md:[&_tr>:first-child]:left-0 max-md:[&_tr>:first-child]:z-10 max-md:[&_tr>:first-child]:bg-background max-md:[&_tr>:first-child]:shadow-[1px_0_var(--border)]">
       <TableHeader className="sticky top-0 bg-background">
         <TableRow className="hover:bg-transparent">
           {table.getHeaderGroups()[0].headers.map((header, i) => {
@@ -109,7 +111,7 @@ export function ReportTable<T extends RowData>({
                       : undefined
                 }
                 className={cn(
-                  "h-9 px-0 text-xs font-medium text-muted-foreground",
+                  "h-11 px-0 text-kicker md:h-9",
                   right && "text-right"
                 )}
               >
@@ -117,7 +119,7 @@ export function ReportTable<T extends RowData>({
                   type="button"
                   onClick={header.column.getToggleSortingHandler()}
                   className={cn(
-                    "inline-flex h-full items-center gap-1 px-2 hover:text-foreground",
+                    "inline-flex h-full scroll-ml-36 items-center gap-1 px-2 hover:text-foreground",
                     right && "flex-row-reverse",
                     sort && "text-foreground"
                   )}
@@ -141,6 +143,7 @@ export function ReportTable<T extends RowData>({
             all={rows}
             columns={columns}
             rowKey={rowKey}
+            selectedKey={selectedKey}
             onRowClick={onRowClick}
             rowLabel={rowLabel}
             subtotal={groups.length > 1 && hasTotals}
@@ -154,7 +157,7 @@ export function ReportTable<T extends RowData>({
               <TableCell
                 key={c.id}
                 className={cn(
-                  "h-10 px-2 tabular-nums",
+                  "h-11 px-2 tabular-nums max-md:scroll-ml-36 md:h-10",
                   alignOf(c, rows) === "right" && "text-right"
                 )}
               >
@@ -174,6 +177,7 @@ function Section<T>({
   all,
   columns,
   rowKey,
+  selectedKey,
   onRowClick,
   rowLabel,
   subtotal,
@@ -183,6 +187,7 @@ function Section<T>({
   all: T[]
   columns: ReportColumn<T>[]
   rowKey: (row: T) => string | number
+  selectedKey?: string | number
   onRowClick?: (row: T) => void
   rowLabel?: (row: T) => string
   subtotal: boolean
@@ -207,14 +212,20 @@ function Section<T>({
       {rows.map((row) => (
         <TableRow
           key={rowKey(row)}
-          className={cn(onRowClick && "cursor-pointer")}
+          className={cn(
+            onRowClick && "cursor-pointer",
+            selectedKey === rowKey(row) && "bg-foreground/5 font-medium"
+          )}
           onClick={onRowClick && (() => onRowClick(row))}
         >
           {columns.map((c, i) => (
             <TableCell
               key={c.id}
               className={cn(
-                "h-10 max-w-64 truncate px-2 tabular-nums",
+                "h-11 px-2 tabular-nums max-md:scroll-ml-36 md:h-10",
+                onRowClick && "py-1",
+                i === 0 &&
+                  "max-w-96 [overflow-wrap:anywhere] whitespace-normal",
                 alignOf(c, all) === "right" && "text-right"
               )}
             >
@@ -222,7 +233,10 @@ function Section<T>({
                 <button
                   type="button"
                   aria-label={rowLabel?.(row)}
-                  className="truncate text-left outline-none focus-visible:underline"
+                  aria-current={
+                    selectedKey === rowKey(row) ? "true" : undefined
+                  }
+                  className="inline-flex min-h-7 max-w-full drill items-center text-left"
                   onClick={(event) => {
                     event.stopPropagation()
                     onRowClick(row)

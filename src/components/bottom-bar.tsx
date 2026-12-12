@@ -1,9 +1,9 @@
 // The phone's navigation: a fixed bar with the five places, and the ⋯ menu
-// at the right of Overview's header with sync state, Subscriptions, Settings
-// and the theme.
+// at the right of Home's header with sync state, Activity, Subscriptions,
+// Settings and the theme. Search sits in every page's header (site-header.tsx).
 import { Link, useNavigate, useRouterState } from "@tanstack/react-router"
 import { EllipsisIcon } from "lucide-react"
-import { NAV, THEMES, isActive } from "@/components/app-sidebar"
+import { NAV, THEMES, isActive } from "@/components/nav"
 import {
   StatusDot,
   syncSummary,
@@ -27,8 +27,11 @@ import { cn } from "@/lib/utils"
 export function BottomBar() {
   const pathname = useRouterState({ select: (s) => s.location.pathname })
   return (
-    <nav className="fixed inset-x-0 bottom-0 z-40 border-t bg-background/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-sm md:hidden">
-      <ul className="grid h-14 grid-cols-5">
+    <nav
+      aria-label="Main"
+      className="fixed inset-x-0 bottom-0 z-40 border-t border-rule bg-background/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-md md:hidden"
+    >
+      <ul className="grid h-[3.25rem] grid-cols-5">
         {NAV.map((item) => {
           const active = isActive(item.to, pathname)
           return (
@@ -37,13 +40,14 @@ export function BottomBar() {
                 to={item.to}
                 aria-current={active ? "page" : undefined}
                 className={cn(
-                  "flex h-full flex-col items-center justify-center gap-1 text-[11px] font-medium text-muted-foreground transition-colors",
-                  active && "text-foreground"
+                  "relative flex h-full flex-col items-center justify-center gap-0.5 text-[10.5px] font-medium tracking-wide text-muted-foreground transition-colors active:text-foreground",
+                  active &&
+                    "text-foreground before:absolute before:inset-x-1/4 before:top-0 before:h-0.5 before:bg-ink"
                 )}
               >
                 <item.icon
-                  className="size-5"
-                  strokeWidth={active ? 2.25 : 1.75}
+                  className="size-[1.3rem]"
+                  strokeWidth={active ? 2 : 1.6}
                 />
                 {item.label}
               </Link>
@@ -93,6 +97,9 @@ export function PhoneMenu({ className }: { className?: string }) {
             <DropdownMenuSeparator />
           </>
         )}
+        <DropdownMenuItem onSelect={() => void navigate({ to: "/activity" })}>
+          Activity
+        </DropdownMenuItem>
         <DropdownMenuItem
           onSelect={() => void navigate({ to: "/subscriptions" })}
         >

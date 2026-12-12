@@ -1,9 +1,7 @@
-import { useId } from "react"
 import { cn } from "@/lib/utils"
 
 /**
- * A small trend with no axes, for a list row: a 1.5px line over the same
- * fading fill as AreaTrend, scaled to its own range. Decorative: the row
+ * A small trend with no axes, for a list row: a 1.5px line scaled to its own range. Decorative: the row
  * states the figures, so it is hidden from screen readers.
  */
 export function Sparkline({
@@ -17,7 +15,6 @@ export function Sparkline({
   height?: number
   className?: string
 }) {
-  const gradient = `spark-${useId().replace(/[^a-zA-Z0-9-]/g, "")}`
   if (values.length < 2) return <span style={{ width, height }} />
   const min = Math.min(...values)
   const max = Math.max(...values)
@@ -38,20 +35,10 @@ export function Sparkline({
       viewBox={`0 0 ${width} ${height}`}
       className={cn("shrink-0 overflow-visible", className)}
     >
-      <defs>
-        <linearGradient id={gradient} x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor="var(--chart-1)" stopOpacity={0.2} />
-          <stop offset="100%" stopColor="var(--chart-1)" stopOpacity={0} />
-        </linearGradient>
-      </defs>
-      <path
-        d={`${line}L${width},${height}L0,${height}Z`}
-        fill={`url(#${gradient})`}
-      />
       <path
         d={line}
         fill="none"
-        stroke="var(--chart-1)"
+        stroke="var(--chart-ink)"
         strokeWidth={1.5}
         strokeLinejoin="round"
         strokeLinecap="round"

@@ -6,7 +6,7 @@
 // Cash flow looks at the cash accounts among them (see cashFlowReport).
 import { and, desc, eq, inArray, isNull, lte, sql } from "drizzle-orm"
 import { alias } from "drizzle-orm/sqlite-core"
-import type { SQLiteSelect } from "drizzle-orm/sqlite-core"
+import type { AnySQLiteColumn, SQLiteSelect } from "drizzle-orm/sqlite-core"
 import { STARTING_BALANCES, db, schema } from "../db"
 import { listCategoryGroups } from "./categories"
 import { convert } from "./fx"
@@ -42,6 +42,7 @@ import type {
   DateRange,
   IncomeExpensePoint,
   NetWorthPoint,
+  TransactionScope,
 } from "@/shared/types"
 
 const {
@@ -64,13 +65,47 @@ export function resolveRange(range: Partial<DateRange> = {}): DateRange {
 }
 
 /** On-budget, in range, not an opening balance, not a transfer. */
-function flowConditions(range: DateRange): SQL {
+function flowConditions(range?: DateRange): SQL {
   return and(
     eq(accounts.onBudget, true),
-    sql`${transactions.date} between ${range.from} and ${range.to}`,
+    range && sql`${transactions.date} between ${range.from} and ${range.to}`,
     sql`coalesce(${categories.key}, '') <> ${STARTING_BALANCES}`,
     isNull(transactions.transferId)
   )!
+}
+
+const expense = sql`coalesce(${categoryGroups.isIncome}, 0) = 0`
+const towardGoal = sql`coalesce(${categories.outsideGoal}, 0) = 0`
+
+/** A ledger drill-through supplies its own (possibly open-ended) dates. The
+ * category group must be joined for non-cash scopes; cash uses the other leg. */
+export function transactionScope(
+  scope: TransactionScope,
+  accountIds: number[],
+  otherAccountId: AnySQLiteColumn
+): SQL {
+  switch (scope) {
+    case "budget":
+      // Only expense groups contribute to budget activity; unlike reports,
+      // a category on a transfer out of the budget counts here too.
+      return and(
+        eq(accounts.onBudget, true),
+        eq(categoryGroups.isIncome, false)
+      )!
+    case "income":
+      return and(flowConditions(), eq(categoryGroups.isIncome, true))!
+    case "spending":
+    case "goal":
+      return and(
+        flowConditions(),
+        expense,
+        scope === "goal" ? towardGoal : undefined
+      )!
+    case "cash":
+      return cashConditions(cashAccountIds(accountIds), otherAccountId)
+    default:
+      throw new InvalidInput("Unknown transaction scope")
+  }
 }
 
 /** Adds the joins and conditions every flow report shares to a select on transactions. */
@@ -187,8 +222,8 @@ export function goalSpending(inMonth: string): number {
       .where(
         and(
           flowConditions({ from: `${inMonth}-01`, to: monthEnd(inMonth) }),
-          sql`coalesce(${categoryGroups.isIncome}, 0) = 0`,
-          sql`coalesce(${categories.outsideGoal}, 0) = 0`
+          expense,
+          towardGoal
         )
       )
       .get()?.amount ?? 0
@@ -242,7 +277,7 @@ export function incomeVsExpenses(
       .select({
         month,
         income: sql<number>`coalesce(sum(case when ${categoryGroups.isIncome} = 1 then ${transactions.amount} end), 0)`,
-        expenses: sql<number>`-coalesce(sum(case when coalesce(${categoryGroups.isIncome}, 0) = 0 then ${transactions.amount} end), 0)`,
+        expenses: sql<number>`-coalesce(sum(case when ${expense} then ${transactions.amount} end), 0)`,
       })
       .from(transactions)
       .$dynamic(),
@@ -346,7 +381,7 @@ function shiftMonths(date: string, n: number): string {
   return day < end ? day : end
 }
 
-function checkAccountIds(ids: unknown): number[] {
+export function checkAccountIds(ids: unknown): number[] {
   if (ids === undefined) return []
   if (
     !Array.isArray(ids) ||
@@ -703,7 +738,7 @@ export function incomeExpenseReport(
       .select({
         month,
         income: sql<number>`coalesce(sum(case when ${categoryGroups.isIncome} = 1 then ${transactions.amount} end), 0)`,
-        expenses: sql<number>`-coalesce(sum(case when coalesce(${categoryGroups.isIncome}, 0) = 0 then ${transactions.amount} end), 0)`,
+        expenses: sql<number>`-coalesce(sum(case when ${expense} then ${transactions.amount} end), 0)`,
       })
       .from(transactions)
       .$dynamic(),
@@ -727,17 +762,8 @@ export function incomeExpenseReport(
   }
 }
 
-/**
- * Money in and out of the cash accounts (on-budget checking, savings and
- * cash) per month, with their balance at the start and end of each month.
- * In and out leave out transfers: money moved to or from the person's other
- * accounts (paying a card, investing, saving off budget) is its own line,
- * transfers, so that (opening balances aside) starting + net = ending.
- * Moving money between two cash accounts is no flow at all.
- */
-export function cashFlowReport(query: ReportQuery = {}): CashFlowReport {
-  const ids = checkAccountIds(query.accountIds)
-  const cash = db()
+function cashAccountIds(ids: number[]) {
+  return db()
     .select({ id: accounts.id })
     .from(accounts)
     .where(
@@ -749,6 +775,34 @@ export function cashFlowReport(query: ReportQuery = {}): CashFlowReport {
     )
     .all()
     .map((a) => a.id)
+}
+
+/** Exclude openings and both sides of transfers within the selected cash set. */
+function cashConditions(cash: number[], otherAccountId: AnySQLiteColumn): SQL {
+  if (!cash.length) return sql`false`
+  const openingBalance = sql`coalesce(${categories.key}, '') = ${STARTING_BALANCES}`
+  const internal = sql`coalesce(${otherAccountId} in (${sql.join(
+    cash.map((id) => sql`${id}`),
+    sql`, `
+  )}), 0)`
+  return and(
+    inArray(transactions.accountId, cash),
+    sql`not ${openingBalance}`,
+    sql`not ${internal}`
+  )!
+}
+
+/**
+ * Money in and out of the cash accounts (on-budget checking, savings and
+ * cash) per month, with their balance at the start and end of each month.
+ * In and out leave out transfers: money moved to or from the person's other
+ * accounts (paying a card, investing, saving off budget) is its own line,
+ * transfers, so that (opening balances aside) starting + net = ending.
+ * Moving money between two cash accounts is no flow at all.
+ */
+export function cashFlowReport(query: ReportQuery = {}): CashFlowReport {
+  const ids = checkAccountIds(query.accountIds)
+  const cash = cashAccountIds(ids)
   const dataFrom = cash.length ? firstDate(cash) : null
   const { range } = resolveQuery(query, dataFrom)
   const empty = (m: string) => ({
@@ -769,11 +823,6 @@ export function cashFlowReport(query: ReportQuery = {}): CashFlowReport {
       })),
     }
   }
-  const openingBalance = sql`coalesce(${categories.key}, '') = ${STARTING_BALANCES}`
-  const internal = sql`coalesce(${leg.accountId} in (${sql.join(
-    cash.map((id) => sql`${id}`),
-    sql`, `
-  )}), 0)`
   const flow = sql`${transactions.transferId} is null`
   const rows = db()
     .select({
@@ -788,10 +837,8 @@ export function cashFlowReport(query: ReportQuery = {}): CashFlowReport {
     .leftJoin(leg, eq(transactions.transferId, leg.id))
     .where(
       and(
-        inArray(transactions.accountId, cash),
-        sql`${transactions.date} between ${range.from} and ${range.to}`,
-        sql`not ${openingBalance}`,
-        sql`not ${internal}`
+        cashConditions(cash, leg.accountId),
+        sql`${transactions.date} between ${range.from} and ${range.to}`
       )
     )
     .groupBy(month)
@@ -840,7 +887,7 @@ export function spendingByDay(monthInput?: string): SpendingByDay {
     db()
       .select({
         date: day,
-        expenses: sql<number>`-coalesce(sum(case when coalesce(${categoryGroups.isIncome}, 0) = 0 then ${transactions.amount} end), 0)`,
+        expenses: sql<number>`-coalesce(sum(case when ${expense} then ${transactions.amount} end), 0)`,
       })
       .from(transactions)
       .$dynamic(),

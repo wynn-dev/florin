@@ -1,17 +1,18 @@
-import { useState } from "react"
 import { useQuery } from "@tanstack/react-query"
 import { Link } from "@tanstack/react-router"
-import { ChevronDownIcon } from "lucide-react"
+import { ChevronRightIcon, PlusIcon } from "lucide-react"
 import { AddAccountDialog } from "./add-account"
-import { SECTIONS, accountQueries } from "./queries"
+import { SECTIONS, TYPE_LABELS, accountQueries } from "./queries"
 import { ConnectionState } from "./connection"
+import { inRange, movement, position } from "./presentation"
 import type { AddStep } from "./add-account"
 import type { Account } from "@/shared/types"
 import { cn } from "@/lib/utils"
 import { queries } from "@/lib/api"
-import { addDays, formatMoney, today } from "@/lib/format"
+import { Money } from "@/components/money"
+import { formatDate } from "@/lib/format"
 import { Sparkline } from "@/components/charts"
-import { Page } from "@/components/page"
+import { Figure, Page } from "@/components/page"
 import {
   EmptyState,
   QueryState,
@@ -19,232 +20,353 @@ import {
   SkeletonRows,
 } from "@/components/states"
 import { Button } from "@/components/ui/button"
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 
-/** A sum in the budget's currency; null when a foreign account has no rate yet. */
-function total(accounts: Account[]): number | null {
-  let sum = 0
-  for (const a of accounts) {
-    if (a.budgetBalance === null) return null
-    sum += a.budgetBalance
-  }
-  return sum
-}
+export type Group = "type" | "budget" | "currency"
 
-/** Leaves out accounts without a rate, for "waiting for exchange rates". */
-function knownTotal(accounts: Account[]): number {
-  return accounts.reduce((s, a) => s + (a.budgetBalance ?? 0), 0)
+function sections(open: Account[], group: Group) {
+  if (group === "budget")
+    return [true, false].map((onBudget) => ({
+      title: onBudget ? "On budget" : "Tracking only",
+      accounts: open.filter((a) => a.onBudget === onBudget),
+    }))
+  if (group === "currency")
+    return [...new Set(open.map((a) => a.currency))].sort().map((currency) => ({
+      title: currency,
+      accounts: open.filter((a) => a.currency === currency),
+    }))
+  return SECTIONS.map(({ title, types }) => ({
+    title,
+    accounts: open.filter((a) => types.includes(a.type)),
+  }))
 }
 
 export function AccountsList({
   add,
   onAddChange,
+  group,
+  onGroupChange,
 }: {
   add: AddStep | null
   onAddChange: (step: AddStep | null) => void
+  group: Group
+  onGroupChange: (next: Group) => void
 }) {
   const accounts = useQuery(queries.accounts())
-  const currency = useQuery(queries.settings()).data?.currency
-  const [showClosed, setShowClosed] = useState(false)
-
+  const settings = useQuery(queries.settings())
+  const skeleton = (
+    <>
+      <SkeletonFigure />
+      <SkeletonRows rows={6} />
+    </>
+  )
   return (
     <Page
       title="Accounts"
       actions={
-        <Button onClick={() => onAddChange("choose")}>Add account</Button>
+        <Button onClick={() => onAddChange("choose")}>
+          <PlusIcon />
+          Add account
+        </Button>
       }
     >
       <QueryState
         query={accounts}
         error="Couldn't load accounts."
-        skeleton={
-          <div className="flex max-w-5xl flex-col gap-8">
-            <SkeletonFigure />
-            <SkeletonRows rows={6} />
-          </div>
-        }
+        skeleton={skeleton}
       >
-        {(all) => {
-          if (all.length === 0 || !currency)
-            return (
-              <EmptyState title="Add an account to get started">
-                <Button onClick={() => onAddChange("manual")}>
-                  Add account
-                </Button>
-                <Button variant="outline" onClick={() => onAddChange("bank")}>
-                  Connect a bank
-                </Button>
-              </EmptyState>
-            )
-          const open = all.filter((a) => !a.closed)
-          const closed = all.filter((a) => a.closed)
-          const sum = total(open)
-          return (
-            <div className="flex w-full max-w-5xl flex-col gap-8">
-              <div className="flex flex-col gap-1">
-                <span className="text-sm text-muted-foreground">
-                  {sum === null
-                    ? "Total · waiting for exchange rates"
-                    : "Total"}
-                </span>
-                <span className="text-4xl font-semibold tracking-tight">
-                  {formatMoney(sum ?? knownTotal(open), currency)}
-                </span>
-              </div>
-              <div className="-mb-6 hidden grid-cols-[minmax(0,1fr)_7rem_8rem_9rem] gap-x-6 px-3 text-xs text-muted-foreground md:grid">
-                <span />
-                <span className="col-span-2 text-right">Last 90 days</span>
-                <span className="text-right">Balance</span>
-              </div>
-              {SECTIONS.map((section) => {
-                const rows = byName(
-                  open.filter((a) => section.types.includes(a.type))
-                )
-                if (!rows.length) return null
-                return (
-                  <Section
-                    key={section.title}
-                    title={section.title}
-                    accounts={rows}
-                    currency={currency}
-                  />
-                )
-              })}
-              {closed.length > 0 && (
-                <section className="flex flex-col">
-                  <button
-                    type="button"
-                    aria-expanded={showClosed}
-                    onClick={() => setShowClosed(!showClosed)}
-                    className="flex h-9 items-center gap-1 self-start rounded-md pr-2 text-sm font-medium text-muted-foreground outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50"
-                  >
-                    <ChevronDownIcon
-                      className={cn(
-                        "size-4 transition-transform",
-                        !showClosed && "-rotate-90"
-                      )}
-                    />
-                    Closed ({closed.length})
-                  </button>
-                  {showClosed && (
-                    <div className="flex flex-col">
-                      {byName(closed).map((a) => (
-                        <AccountRow
-                          key={a.id}
-                          account={a}
-                          currency={currency}
-                        />
-                      ))}
-                    </div>
-                  )}
-                </section>
+        {(all) =>
+          all.length === 0 ? (
+            <EmptyState
+              title="No accounts yet"
+              description="Start with a balance, import a file or connect a bank or brokerage."
+            >
+              <Button onClick={() => onAddChange("manual")}>
+                Add manually
+              </Button>
+              <Button variant="outline" onClick={() => onAddChange("choose")}>
+                Connect
+              </Button>
+            </EmptyState>
+          ) : (
+            <QueryState
+              query={settings}
+              error="Couldn't load your budget currency."
+              skeleton={skeleton}
+            >
+              {({ currency }) => (
+                <Positions
+                  all={all}
+                  currency={currency}
+                  group={group}
+                  onGroupChange={onGroupChange}
+                />
               )}
-            </div>
+            </QueryState>
           )
-        }}
+        }
       </QueryState>
       <AddAccountDialog step={add} onStepChange={onAddChange} />
     </Page>
   )
 }
 
-function byName(accounts: Account[]): Account[] {
-  return [...accounts].sort((a, b) => a.name.localeCompare(b.name))
-}
-
-function Section({
-  title,
-  accounts,
+function Positions({
+  all,
   currency,
+  group,
+  onGroupChange,
 }: {
-  title: string
-  accounts: Account[]
+  all: Account[]
   currency: string
+  group: Group
+  onGroupChange: (next: Group) => void
 }) {
-  const sum = total(accounts)
+  const open = all.filter((a) => !a.closed)
+  const closed = all.filter((a) => a.closed)
+  const { value, missing } = position(open)
   return (
-    <section className="flex flex-col">
-      <div className="flex h-9 items-center justify-between border-b px-3 text-sm font-medium">
-        <h2>{title}</h2>
-        <span className="tabular-nums">
-          {formatMoney(sum ?? knownTotal(accounts), currency, {
-            symbol: false,
+    <div className="@container flex w-full flex-col gap-7">
+      {open.length ? (
+        <>
+          <Figure
+            size="display"
+            label={`${missing ? "Known balances" : "Net balance"} · Open accounts · ${currency}`}
+            className="wrap-anywhere"
+            value={
+              value === null ? (
+                "—"
+              ) : (
+                <Money
+                  cents={value}
+                  currency={currency}
+                  tabular={false}
+                  className="whitespace-normal"
+                />
+              )
+            }
+            sub={
+              missing ? (
+                <span className="text-warning">
+                  {missing} {missing === 1 ? "account" : "accounts"} excluded ·
+                  missing exchange rates
+                </span>
+              ) : undefined
+            }
+          />
+          <div
+            className={cn(
+              columns,
+              "-mb-3 flex flex-wrap justify-between border-b border-rule @2xl:grid"
+            )}
+          >
+            <ToggleGroup
+              type="single"
+              value={group}
+              onValueChange={(next) => next && onGroupChange(next as Group)}
+              aria-label="Group accounts by"
+              className="gap-4"
+            >
+              {(
+                [
+                  ["type", "Type"],
+                  ["budget", "Budget"],
+                  ["currency", "Currency"],
+                ] as const
+              ).map(([key, label]) => (
+                <ToggleGroupItem
+                  key={key}
+                  value={key}
+                  className="h-11 rounded-none border-b-2 border-transparent px-0 text-muted-foreground hover:bg-transparent hover:text-foreground data-[state=on]:border-ink data-[state=on]:bg-transparent data-[state=on]:text-foreground"
+                >
+                  {label}
+                </ToggleGroupItem>
+              ))}
+            </ToggleGroup>
+            <span className="text-kicker">
+              <span className="hidden @2xl:inline">Last </span>3 months
+            </span>
+            <span className="hidden text-right text-kicker @2xl:block">
+              Change
+            </span>
+            <span className="hidden text-right text-kicker @2xl:block">
+              Balance
+            </span>
+          </div>
+          {sections(open, group).map(({ title, accounts: rows }) => {
+            if (!rows.length) return null
+            const subtotal = position(rows)
+            const native = group === "currency"
+            const amount = native
+              ? rows.reduce((sum, a) => sum + a.balance, 0)
+              : subtotal.value
+            return (
+              <section key={title}>
+                <div className="flex flex-wrap items-baseline justify-between gap-x-3 border-b border-rule pb-2">
+                  <h2 className="text-title">{title}</h2>
+                  <span className="text-right text-figure">
+                    {!native && subtotal.missing > 0 && (
+                      <span className="mr-1 font-sans text-xs font-normal text-muted-foreground">
+                        Known
+                      </span>
+                    )}
+                    {amount === null ? (
+                      "—"
+                    ) : (
+                      <Money
+                        cents={amount}
+                        currency={native ? title : currency}
+                      />
+                    )}
+                  </span>
+                </div>
+                <Rows accounts={rows} currency={currency} group={group} />
+              </section>
+            )
           })}
-        </span>
-      </div>
-      <div className="flex flex-col">
-        {accounts.map((a) => (
-          <AccountRow key={a.id} account={a} currency={currency} />
-        ))}
-      </div>
-    </section>
+        </>
+      ) : (
+        <p className="text-muted-foreground">No open accounts</p>
+      )}
+      {!!closed.length && (
+        <details className="group">
+          <summary className="flex min-h-10 w-fit cursor-pointer list-none items-center gap-1 text-sm font-medium text-muted-foreground hover:text-foreground [&::-webkit-details-marker]:hidden">
+            <ChevronRightIcon className="size-4 group-open:rotate-90" /> Closed
+            ({closed.length})
+          </summary>
+          <Rows accounts={closed} currency={currency} group="type" />
+        </details>
+      )}
+    </div>
   )
 }
 
-/** Ninety days back from today, as an ISO date. */
-function daysAgo(n: number): string {
-  return addDays(today(), -n)
+const columns =
+  "grid grid-cols-[minmax(0,1fr)_4rem_minmax(6rem,auto)] items-center gap-x-2 @2xl:gap-x-3 @2xl:grid-cols-[minmax(0,1fr)_7rem_8rem_10rem] @3xl:gap-x-6"
+
+type RowsProps = { accounts: Account[]; currency: string; group: Group }
+function Rows({ accounts, currency, group }: RowsProps) {
+  return [...accounts]
+    .sort((a, b) => a.name.localeCompare(b.name))
+    .map((account) => (
+      <AccountRow
+        key={account.id}
+        account={account}
+        currency={currency}
+        group={group}
+      />
+    ))
 }
 
-/**
- * One account: its name (and a second line only when its connection has
- * something to say), the last 90 days as a sparkline with the change over
- * them, and the balance in its own currency (≈ the budget's beside it).
- */
 function AccountRow({
   account,
   currency,
-}: {
-  account: Account
-  currency: string
-}) {
+  group,
+}: Omit<RowsProps, "accounts"> & { account: Account }) {
   const foreign = account.currency !== currency
-  const balances = useQuery(accountQueries.balances(account.id)).data
-  const since = daysAgo(90)
-  const recent = balances?.filter((p) => p.date >= since) ?? []
-  const before = balances?.filter((p) => p.date < since).at(-1)
-  const series = before ? [before, ...recent] : recent
-  const change =
-    series.length > 1 ? series.at(-1)!.value - series[0].value : null
+  const investment = account.type === "investment"
+  const values = useQuery({
+    ...accountQueries.values(account.id),
+    enabled: investment,
+  })
+  const balances = useQuery({
+    ...accountQueries.balances(account.id),
+    enabled: !investment || values.data?.length === 0,
+  })
+  const history = investment && values.data?.length !== 0 ? values : balances
+  const points = inRange(history.data ?? [], "3M")
+  const last = points.at(-1)
+  const change = last && movement(points[0], last)
+  const valued = values.data?.at(-1)
+  const meta = [
+    group !== "type" && TYPE_LABELS[account.type],
+    group !== "budget" && !account.onBudget && "Tracking only",
+    valued && `Valued ${formatDate(valued.date)}`,
+    investment && values.data?.length === 0 && "No valuation",
+    history.isError && "History unavailable",
+  ]
+    .filter(Boolean)
+    .join(" · ")
+  const hasMeta = !!(meta || account.provider)
+  const period =
+    change && last
+      ? `${formatDate(points[0].date)} – ${formatDate(last.date)}`
+      : undefined
   return (
     <Link
       to="/accounts/$id"
       params={{ id: String(account.id) }}
       className={cn(
-        "grid min-h-14 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-6 rounded-lg px-3 py-2 text-sm outline-none hover:bg-muted/50 focus-visible:ring-3 focus-visible:ring-ring/50 md:grid-cols-[minmax(0,1fr)_7rem_8rem_9rem]",
+        columns,
+        "group min-h-12 border-b border-rule py-2 text-sm outline-none hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring",
+        (hasMeta || foreign) && "min-h-14",
         account.closed && "text-muted-foreground"
       )}
     >
-      <span className="flex min-w-0 flex-col">
-        <span className="truncate">{account.name}</span>
-        {account.provider && (
-          <span className="truncate text-muted-foreground">
-            <ConnectionState account={account} />
-          </span>
-        )}
+      <span className="min-w-0 font-medium wrap-anywhere group-hover:underline @2xl:truncate">
+        {account.name}
       </span>
-      <span className="hidden md:block">
-        {series.length > 1 && <Sparkline values={series.map((p) => p.value)} />}
-      </span>
-      <span className="hidden text-right text-muted-foreground tabular-nums md:block">
-        {change !== null && change !== 0 && (
-          <>
-            {formatMoney(change, account.currency, {
-              signed: true,
-              symbol: foreign,
-              whole: true,
-            })}
-          </>
-        )}
-      </span>
-      <span className="flex flex-col items-end tabular-nums">
-        <span>
-          {formatMoney(account.balance, account.currency, { symbol: foreign })}
+      {hasMeta && (
+        <span className="col-span-2 col-start-1 row-start-2 text-[13px] leading-4 text-muted-foreground @2xl:col-span-1">
+          {meta}
+          {account.provider && (
+            <>
+              {meta && " · "}
+              <ConnectionState account={account} />
+            </>
+          )}
         </span>
-        {foreign && account.budgetBalance !== null && (
-          <span className="text-muted-foreground">
-            ≈ {formatMoney(account.budgetBalance, currency, { whole: true })}
-          </span>
+      )}
+      <span
+        className={cn("col-start-2 row-start-1", hasMeta && "@2xl:row-span-2")}
+        title={period}
+      >
+        {change && (
+          <Sparkline
+            values={points.map((p) => p.value)}
+            className="h-auto w-16 @2xl:w-28"
+          />
         )}
+      </span>
+      <span
+        className={cn(
+          "hidden text-right tabular-nums @2xl:col-start-3 @2xl:row-start-1 @2xl:block",
+          hasMeta && "@2xl:row-span-2"
+        )}
+        title={period}
+      >
+        {change ? (
+          <>
+            <span className="sr-only">Change {period} </span>
+            <Money
+              cents={change.change}
+              currency={account.currency}
+              signed
+              symbol={foreign}
+              className="text-inherit"
+            />
+          </>
+        ) : (
+          "—"
+        )}
+      </span>
+      <span
+        className={cn(
+          "col-start-3 row-start-1 flex flex-col items-end gap-0.5 tabular-nums @2xl:col-start-4",
+          hasMeta && "row-span-2"
+        )}
+      >
+        <span className="font-medium">
+          <Money cents={account.balance} currency={account.currency} />
+        </span>
+        {foreign &&
+          (account.budgetBalance === null ? (
+            <span className="text-xs text-warning">No {currency} rate</span>
+          ) : (
+            <span className="text-xs text-muted-foreground">
+              ≈ <Money cents={account.budgetBalance} currency={currency} />
+            </span>
+          ))}
       </span>
     </Link>
   )

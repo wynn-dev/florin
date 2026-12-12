@@ -1,175 +1,143 @@
 import { useQuery } from "@tanstack/react-query"
 import { Link } from "@tanstack/react-router"
+import { ArrowUpRightIcon } from "lucide-react"
 import { live } from "./live"
+import { NeedsAttention } from "./needs-attention"
+import { planProgress } from "./month-review"
 import { Money } from "@/components/money"
-import { QueryState } from "@/components/states"
-import { Skeleton } from "@/components/ui/skeleton"
+import { QueryState, SkeletonFigure } from "@/components/states"
 import { queries } from "@/lib/api"
-import { currentMonth, formatLeft } from "@/lib/format"
+import { formatLeft, lastDay } from "@/lib/format"
 import { cn } from "@/lib/utils"
 
-/**
- * "This month": spent of the monthly goal (or with no goal, of the plan) with
- * a bar and what is left or over, the money not planned yet, and
- * the categories over plan ("Home & Tech  €618.60 over"), each a link to the
- * month's budget.
- */
-export function ThisMonth({ currency }: { currency: string }) {
-  const month = currentMonth()
+// A whole-month plan, independent of the selected date. Budget activity can
+// include transfers to tracking accounts and omits uncategorised spending.
+export function ThisMonth({
+  currency,
+  month,
+  elapsed,
+}: {
+  currency: string
+  month: string
+  elapsed?: number
+}) {
   const query = useQuery({ ...queries.budget(month), ...live })
   return (
-    <section className="flex flex-col gap-3">
-      <div className="flex items-baseline justify-between">
-        <h2 className="text-sm font-medium">This month</h2>
-        <Link
-          to="/budget/$month"
-          params={{ month }}
-          className="text-sm text-muted-foreground hover:text-foreground"
+    <>
+      <NeedsAttention currency={currency} budget={query.data} />
+      <section className="space-y-3 text-sm">
+        <div className="flex items-center justify-between">
+          <h2 className="text-title">{query.data?.goal ? "Goal" : "Budget"}</h2>
+          <Link
+            to="/budget/$month"
+            params={{ month }}
+            className="inline-flex min-h-11 shrink-0 items-center gap-1 text-[13px] text-muted-foreground hover:text-foreground md:min-h-9"
+          >
+            Edit plan <ArrowUpRightIcon className="size-3.5" />
+          </Link>
+        </div>
+        <QueryState
+          query={query}
+          skeleton={<SkeletonFigure />}
+          error="Couldn’t load the budget."
         >
-          Budget
-        </Link>
-      </div>
-      <QueryState
-        query={query}
-        skeleton={
-          <div className="flex flex-col gap-2.5" aria-hidden>
-            <Skeleton className="h-6 w-2/3" />
-            <Skeleton className="h-1.5 w-full" />
-            <Skeleton className="h-4 w-full" />
-          </div>
-        }
-      >
-        {(budget) => {
-          // With a goal the card leads with it; without, with the plan.
-          const goal = budget.goal
-          const spent = goal
-            ? Math.max(0, goal.spent)
-            : 0 - budget.activity || 0
-          const target = goal ? goal.amount : budget.budgeted
-          const share = target > 0 ? spent / target : 0
-          const over = budget.groups
-            .flatMap((g) => g.categories)
-            .filter((c) => c.available < 0)
-            .sort((a, b) => a.available - b.available)
-          return (
-            <div className="flex flex-col gap-3 text-sm">
-              <div className="flex flex-col gap-2">
-                <p className="flex flex-wrap items-baseline gap-x-1.5">
-                  <Money
-                    cents={spent}
-                    currency={currency}
-                    tabular={false}
-                    className="text-xl font-semibold tracking-tight"
-                  />
-                  <span className="text-muted-foreground">
-                    {goal ? (
-                      <>
-                        spent of{" "}
-                        <Money cents={goal.amount} currency={currency} />
-                      </>
-                    ) : budget.budgeted > 0 ? (
-                      <>
-                        spent of{" "}
-                        <Money cents={budget.budgeted} currency={currency} />{" "}
-                        planned
-                      </>
-                    ) : (
-                      "spent, no plan yet"
-                    )}
-                  </span>
-                </p>
-                {target > 0 && (
-                  <div
-                    role="meter"
-                    aria-label={
-                      goal ? "Spent of the monthly goal" : "Spent of planned"
-                    }
-                    aria-valuemin={0}
-                    aria-valuemax={100}
-                    aria-valuenow={Math.round(Math.min(1, share) * 100)}
-                    className="h-1.5 overflow-hidden rounded-full bg-muted"
-                  >
+          {(budget) => {
+            const { goal, toBudget } = budget
+            const { target, used, search } = planProgress(budget)
+            return (
+              <>
+                {target > 0 ? (
+                  <div className="space-y-2">
+                    <div className="flex flex-wrap items-baseline gap-x-1.5">
+                      <Link
+                        to="/transactions"
+                        search={search}
+                        title={
+                          goal
+                            ? "Spending that counts towards the goal"
+                            : "Category activity, including transfers to accounts outside the budget"
+                        }
+                        className="inline-flex min-h-11 drill items-center md:min-h-9"
+                      >
+                        <Money
+                          cents={used}
+                          currency={currency}
+                          className="text-figure"
+                        />
+                      </Link>
+                      <span className="text-[13px] text-muted-foreground">
+                        of <Money cents={target} currency={currency} />{" "}
+                        {goal ? "" : "planned"}
+                      </span>
+                    </div>
                     <div
-                      className={cn(
-                        "h-full rounded-full",
-                        share > 1 ? "bg-negative" : "bg-chart-1"
+                      role="meter"
+                      aria-label={
+                        goal ? "Spending towards goal" : "Budget used"
+                      }
+                      aria-valuemin={0}
+                      aria-valuemax={target}
+                      aria-valuenow={Math.max(0, Math.min(used, target))}
+                      className="relative h-[3px] bg-rule"
+                    >
+                      <div
+                        className={cn(
+                          "h-full",
+                          used > target ? "bg-negative" : "bg-chart-ink"
+                        )}
+                        style={{
+                          width: `${Math.max(0, Math.min(1, used / target)) * 100}%`,
+                        }}
+                      />
+                      {elapsed && (
+                        <span
+                          aria-hidden
+                          className="absolute -top-1 h-[11px] w-px bg-foreground/60"
+                          style={{
+                            left: `${(elapsed / Number(lastDay(month).slice(8))) * 100}%`,
+                          }}
+                        />
                       )}
-                      style={{ width: `${Math.min(100, share * 100)}%` }}
-                    />
+                    </div>
+                    {goal && (
+                      <div className="text-[13px] text-muted-foreground">
+                        <span className={cn(goal.left < 0 && "text-negative")}>
+                          {formatLeft(goal.left, currency)}
+                          {goal.left >= 0 && " left"}
+                        </span>
+                        {budget.groups.some((g) =>
+                          g.categories.some((c) => c.outsideGoal)
+                        ) && " · some categories excluded"}
+                      </div>
+                    )}
                   </div>
-                )}
-                {goal &&
-                  (goal.left >= 0 ? (
-                    <p className="text-muted-foreground">
-                      <Money
-                        cents={goal.left}
-                        currency={currency}
-                        className="text-foreground"
-                      />{" "}
-                      left
-                    </p>
-                  ) : (
-                    <p className="text-negative">
-                      <Money cents={-goal.left} currency={currency} /> over your{" "}
-                      <Money cents={goal.amount} currency={currency} /> goal
-                    </p>
-                  ))}
-              </div>
-              <Link
-                to="/budget/$month"
-                params={{ month }}
-                className="-mx-2 flex items-baseline justify-between gap-4 rounded-md px-2 py-1 hover:bg-muted/60"
-              >
-                {budget.toBudget === 0 ? (
-                  <span className="text-muted-foreground">
-                    Everything is planned
-                  </span>
-                ) : budget.toBudget > 0 ? (
-                  <>
-                    <span className="text-muted-foreground">
-                      Not planned yet
-                    </span>
-                    <Money cents={budget.toBudget} currency={currency} />
-                  </>
                 ) : (
-                  <>
-                    <span className="text-negative">
-                      Planned more than you have
-                    </span>
-                    <Money
-                      cents={-budget.toBudget}
-                      currency={currency}
-                      className="text-negative"
-                    />
-                  </>
+                  <p className="text-[13px] text-muted-foreground">
+                    No money planned this month.
+                  </p>
                 )}
-              </Link>
-              {over.slice(0, 3).map((c) => (
-                <Link
-                  key={c.id}
-                  to="/budget/$month"
-                  params={{ month }}
-                  className="-mx-2 flex items-baseline justify-between gap-4 rounded-md px-2 py-1 hover:bg-muted/60"
-                >
-                  <span className="truncate">{c.name}</span>
-                  <span className="whitespace-nowrap text-negative tabular-nums">
-                    {formatLeft(c.available, currency)}
-                  </span>
-                </Link>
-              ))}
-              {over.length > 3 && (
-                <Link
-                  to="/budget/$month"
-                  params={{ month }}
-                  className="text-muted-foreground hover:text-foreground"
-                >
-                  {over.length - 3} more over plan
-                </Link>
-              )}
-            </div>
-          )
-        }}
-      </QueryState>
-    </section>
+                <div className="flex flex-col">
+                  {toBudget !== 0 && (
+                    <Link
+                      to="/budget/$month"
+                      params={{ month }}
+                      className={cn(
+                        "-mx-2 flex min-h-11 items-center justify-between gap-2 rounded-md px-2 hover:bg-muted/60 md:min-h-10",
+                        toBudget < 0 && "text-negative"
+                      )}
+                    >
+                      <span>
+                        {toBudget > 0 ? "Ready to assign" : "Over-assigned"}
+                      </span>
+                      <Money cents={Math.abs(toBudget)} currency={currency} />
+                    </Link>
+                  )}
+                </div>
+              </>
+            )
+          }}
+        </QueryState>
+      </section>
+    </>
   )
 }

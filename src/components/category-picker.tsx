@@ -1,4 +1,4 @@
-import { useState } from "react"
+import { useRef, useState } from "react"
 import type { ReactNode } from "react"
 import { useQuery } from "@tanstack/react-query"
 import { ChevronsUpDownIcon } from "lucide-react"
@@ -43,6 +43,8 @@ type ListOptions = {
   trailing?: (choice: CategoryChoice) => ReactNode
   /** Focuses the search field when the list mounts. */
   autoFocus?: boolean
+  /** In rapid review, Enter must follow a deliberate search or arrow key. */
+  reviewing?: boolean
   /** Leaves out income groups, e.g. for moving planned money. */
   expensesOnly?: boolean
 }
@@ -91,10 +93,12 @@ export function CategoryList({
   trailing,
   autoFocus,
   expensesOnly,
+  reviewing,
 }: ListOptions & {
   value: CategoryChoice | null
   onSelect: (choice: CategoryChoice) => void
 }) {
+  const moved = useRef(false)
   const [search, setSearch] = useState("")
   const groups = useQuery(queries.categories()).data ?? []
   const accounts = useQuery({
@@ -142,7 +146,7 @@ export function CategoryList({
       data-checked={sameChoice(value, choice)}
       onSelect={() => pick(choice)}
       // With a trailing figure, the figure takes the check mark's place.
-      className={trailing ? "[&>svg:last-child]:hidden" : undefined}
+      className={cn("max-md:min-h-10", trailing && "[&>svg:last-child]:hidden")}
     >
       <span className="truncate">{label}</span>
       {trailing && (
@@ -155,6 +159,16 @@ export function CategoryList({
 
   return (
     <Command
+      onKeyDownCapture={(e) => {
+        if (e.key === "ArrowUp" || e.key === "ArrowDown") moved.current = true
+        if (
+          e.key === "Enter" &&
+          (e.repeat || (reviewing && !search.trim() && !moved.current))
+        ) {
+          e.preventDefault()
+          e.stopPropagation()
+        }
+      }}
       filter={(_, query, keywords = []) =>
         keywords.join(" ").toLowerCase().includes(query.trim().toLowerCase())
           ? 1
@@ -163,11 +177,17 @@ export function CategoryList({
     >
       <CommandInput
         autoFocus={autoFocus}
+        aria-label="Search categories"
         placeholder="Search categories"
         value={search}
-        onValueChange={setSearch}
+        onValueChange={(v) => {
+          setSearch(v)
+          moved.current = false
+        }}
       />
-      <CommandList>
+      <CommandList
+        className={cn(reviewing && "max-h-[min(21rem,47dvh)] min-h-0 flex-1")}
+      >
         <CommandEmpty>No category matches.</CommandEmpty>
         {readyToAssign && (
           <CommandGroup>
@@ -241,6 +261,7 @@ export function CategoryPicker({
   value,
   onChange,
   variant = "field",
+  inlineLabel,
   placeholder = variant === "inline" ? "Categorise" : "Category",
   id,
   disabled,
@@ -250,6 +271,7 @@ export function CategoryPicker({
   value: CategoryChoice | null
   onChange: (choice: CategoryChoice) => void
   variant?: "field" | "inline"
+  inlineLabel?: string
   placeholder?: string
   id?: string
   disabled?: boolean
@@ -264,6 +286,7 @@ export function CategoryPicker({
         {variant === "field" ? (
           <Button
             id={id}
+            type="button"
             variant="outline"
             role="combobox"
             aria-expanded={open}
@@ -278,13 +301,18 @@ export function CategoryPicker({
         ) : (
           <button
             id={id}
+            aria-label={
+              inlineLabel
+                ? `${inlineLabel}: ${label ?? placeholder}`
+                : undefined
+            }
             type="button"
             role="combobox"
             aria-expanded={open}
             disabled={disabled}
             className={cn(
-              "-mx-2 flex h-7 max-w-full items-center rounded-md px-2 text-left text-sm outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 aria-expanded:bg-muted",
-              !label && "text-muted-foreground",
+              "-mx-2 flex h-9 max-w-full items-center rounded-md px-2 text-left text-sm outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 aria-expanded:bg-muted",
+              !label && "drill text-muted-foreground",
               className
             )}
           >
@@ -294,7 +322,7 @@ export function CategoryPicker({
       </PopoverTrigger>
       <PopoverContent
         align="start"
-        className="w-(--radix-popover-trigger-width) min-w-64 p-0"
+        className="max-h-(--radix-popover-content-available-height) w-(--radix-popover-trigger-width) min-w-64 p-0"
       >
         <CategoryList
           value={value}
