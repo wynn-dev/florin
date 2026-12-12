@@ -10,5 +10,6 @@ CREATE TABLE `subscriptions` (
 	`cadence` text NOT NULL,
 	`anchor` text NOT NULL,
 	`active` integer DEFAULT true NOT NULL,
-	`suggestion_key` text UNIQUE
+	`suggestion_key` text UNIQUE,
+	`settled_through` text
 );

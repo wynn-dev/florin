@@ -2,8 +2,8 @@ import {
   and,
   between,
   eq,
+  isNotNull,
   isNull,
-  like,
   lt,
   not,
   notInArray,
@@ -62,23 +62,21 @@ function shift(date: string, days: number): string {
 }
 
 function project(
-  { suggestionKey, ...row }: Row,
+  { suggestionKey, settledThrough: settled, ...row }: Row,
   date: string,
   match?: SubscriptionSuggestion
 ): Subscription {
   const charges = match?.currency === row.currency ? match.charges : []
-  // Don't forecast an occurrence again once a charge has paid it, even when
-  // the bank posted it a day or two early. Keep rolling from the person's
-  // anchor, so a plan on the 31st stays there. A first renewal the person
-  // picked after an earlier charge is theirs, not paid by it.
-  let from = date
-  const paid = charges[0]?.date
-  if (paid && match?.cadence === row.cadence) {
+  let from = settled && settled >= date ? shift(settled, 1) : date
+  // Don't forecast an occurrence again once a newer charge has paid it, even
+  // when the bank posted it a day or two early, or the person has since
+  // relabelled the plan's currency. Keep rolling from the person's anchor,
+  // so a plan on the 31st stays there.
+  const paid = match?.charges[0]?.date
+  if (paid && (!settled || paid > settled)) {
     const slack = row.cadence === "weekly" ? 1 : 2
     const due = nextRenewal(row.anchor, row.cadence, shift(paid, -slack))
-    const picked = due === row.anchor && row.anchor > paid
-    if (due <= shift(paid, slack) && due >= date && !picked)
-      from = shift(due, 1)
+    if (due <= shift(paid, slack) && due >= from) from = shift(due, 1)
   }
   return {
     ...row,
@@ -319,8 +317,17 @@ export function updateSubscription(
       )
     )
       return project(old, date, match)
-    tx.update(subscriptions).set(values).where(where).run()
-    const row = { ...old, ...values }
+    // A charge already in when the person picks the next renewal doesn't
+    // pay it; one that arrives later does, even dated the same day.
+    const settledThrough =
+      patch.anchor === undefined
+        ? old.settledThrough
+        : (match?.charges[0]?.date ?? null)
+    tx.update(subscriptions)
+      .set({ ...values, settledThrough })
+      .where(where)
+      .run()
+    const row = { ...old, ...values, settledThrough }
     checkTotals(tx)
     logChange(tx, actor, {
       action: "update",
@@ -337,48 +344,104 @@ export function updateSubscription(
   })
 }
 
+/** Each tracked suggestion's next renewal, as it stands. */
+export function nextRenewals(tx: Reader): Map<number, string> {
+  const date = today()
+  const byKey = new Map(matches(tx, date).map((s) => [s.key, s]))
+  return new Map(
+    tx
+      .select()
+      .from(subscriptions)
+      .where(isNotNull(subscriptions.suggestionKey))
+      .all()
+      .map((row) => [
+        row.id,
+        project(row, date, byKey.get(row.suggestionKey!)).nextRenewal,
+      ])
+  )
+}
+
+/**
+ * After payees change, a plan whose charges moved away or no longer form a
+ * run keeps the next renewal it had (`before`, from nextRenewals), rather
+ * than expecting a cycle those charges paid.
+ */
+export function keepNextRenewals(
+  tx: Pick<Database, "select" | "update">,
+  before: Map<number, string>
+): void {
+  const date = today()
+  const byKey = new Map(matches(tx, date).map((s) => [s.key, s]))
+  for (const row of tx.select().from(subscriptions).all()) {
+    const was = before.get(row.id)
+    const match = row.suggestionKey ? byKey.get(row.suggestionKey) : undefined
+    if (was && project(row, date, match).nextRenewal < was)
+      tx.update(subscriptions)
+        .set({ settledThrough: shift(was, -1) })
+        .where(eq(subscriptions.id, row.id))
+        .run()
+  }
+}
+
 /**
  * Review keys name a payee by id, and SQLite reuses a deleted payee's id.
  * When payees merge, carry their tracked and dismissed reviews over to the
- * surviving payee, which now holds their charges; when one is deleted
- * (`intoId` null), drop its reviews so an unrelated payee can't inherit them.
+ * payee that now holds their charges; when one is deleted (null), drop its
+ * reviews so an unrelated payee can't inherit them. `moves` maps each payee
+ * whose charges moved to where they went, all at once: a review moves only
+ * one step, even when its new payee's own charges moved on in the same run.
+ * Follow with keepNextRenewals.
  */
 export function movePayeeReviews(
   tx: Pick<Database, "select" | "insert" | "update" | "delete">,
-  fromId: number,
-  intoId: number | null
+  moves: Map<number, number | null>
 ): void {
-  const prefix = `${fromId}:`
-  const rekey = (key: string) =>
-    intoId === null ? null : `${intoId}:${key.slice(prefix.length)}`
+  // undefined: not moving; null: dropped.
+  const target = (key: string) => {
+    const colon = key.indexOf(":")
+    const from = Number(key.slice(0, colon))
+    if (!moves.has(from)) return undefined
+    const into = moves.get(from)!
+    return into === null ? null : `${into}${key.slice(colon)}`
+  }
   const tracked = tx
     .select()
     .from(subscriptions)
-    .where(like(subscriptions.suggestionKey, `${prefix}%`))
+    .where(isNotNull(subscriptions.suggestionKey))
     .all()
-  for (const row of tracked) {
-    const key = rekey(row.suggestionKey!)
-    // The surviving payee's own review wins; this one keeps its tracking.
-    const taken =
-      key !== null &&
-      tx
-        .select()
-        .from(subscriptions)
-        .where(eq(subscriptions.suggestionKey, key))
-        .get()
+  const moving = tracked.filter((r) => target(r.suggestionKey!) !== undefined)
+  // The receiving payee's own review wins; the other plan keeps tracking.
+  const taken = new Set(
+    tracked
+      .filter((r) => target(r.suggestionKey!) === undefined)
+      .map((r) => r.suggestionKey)
+  )
+  for (const row of moving)
     tx.update(subscriptions)
-      .set({ suggestionKey: taken ? null : key })
+      .set({ suggestionKey: null })
+      .where(eq(subscriptions.id, row.id))
+      .run()
+  for (const row of moving) {
+    const key = target(row.suggestionKey!)
+    if (!key || taken.has(key)) continue
+    taken.add(key)
+    tx.update(subscriptions)
+      .set({ suggestionKey: key })
       .where(eq(subscriptions.id, row.id))
       .run()
   }
   const dismissed = tx
-    .delete(dismissedSubscriptions)
-    .where(like(dismissedSubscriptions.key, `${prefix}%`))
-    .returning()
+    .select()
+    .from(dismissedSubscriptions)
     .all()
+    .filter(({ key }) => target(key) !== undefined)
+  for (const { key } of dismissed)
+    tx.delete(dismissedSubscriptions)
+      .where(eq(dismissedSubscriptions.key, key))
+      .run()
   for (const { key } of dismissed) {
-    const moved = rekey(key)
-    if (moved !== null)
+    const moved = target(key)
+    if (moved)
       tx.insert(dismissedSubscriptions)
         .values({ key: moved })
         .onConflictDoNothing()

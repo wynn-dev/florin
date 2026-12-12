@@ -174,6 +174,13 @@ export const subscriptions = sqliteTable("subscriptions", {
   active: integer({ mode: "boolean" }).notNull().default(true),
   /** Stable match, retained even after a rename or stop; null for manual entries. */
   suggestionKey: text("suggestion_key").unique(),
+  /**
+   * No renewal on or before this day is expected, and no charge on or before
+   * it pays a later one: the newest matched charge when the person picked the
+   * next renewal, or the day before the next one when the plan lost its bank
+   * evidence.
+   */
+  settledThrough: text("settled_through"),
 })
 
 export const dismissedSubscriptions = sqliteTable("dismissed_subscriptions", {
