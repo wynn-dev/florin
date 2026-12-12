@@ -12,11 +12,17 @@ export type SubscriptionInput = {
 }
 
 export type NewSubscription = SubscriptionInput & { suggestionKey?: string }
-export type SubscriptionPatch = Partial<SubscriptionInput> & { active?: boolean }
+export type SubscriptionPatch = Partial<SubscriptionInput> & {
+  active?: boolean
+}
 
 export type Subscription = SubscriptionInput & {
   id: number
   active: boolean
+  source: "manual" | "suggested"
+  accountName: string | null
+  /** Recent matching charges in this currency, newest first. Empty for manual entries. */
+  charges: { date: string; amount: number }[]
   /** First scheduled date on or after today, not necessarily the anchor. */
   nextRenewal: string
 }
@@ -37,6 +43,9 @@ export type SubscriptionTotal = {
 
 export type Subscriptions = {
   today: string
+  /** Budget currency. The estimate is absent if any rate is missing or no FX is needed. */
+  currency: string
+  converted: { monthly: number; yearly: number; approximate: true } | null
   subscriptions: Subscription[]
   suggestions: SubscriptionSuggestion[]
   totals: SubscriptionTotal[]
