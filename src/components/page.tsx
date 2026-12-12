@@ -17,7 +17,7 @@ import { cn } from "@/lib/utils"
  * A page inside the app shell: its header (title, optional dateline under it,
  * optional breadcrumb parent, actions at the right; on a phone also Search)
  * and its content, clear of the phone's bottom bar. Header and content share
- * the masthead's left edge; `width` only caps how far the content runs:
+ * the masthead's left edge; `width` caps how far both run to the right:
  * "read" (the default) for pages of figures and charts, "wide" for working
  * lists and tables, "narrow" for settings and forms.
  */
@@ -41,20 +41,22 @@ export function Page({
 }) {
   return (
     <div className={cn(FRAME, "flex flex-1 flex-col")}>
-      <SiteHeader
-        title={title}
-        dateline={dateline}
-        parent={parent}
-        actions={actions}
-      />
       <div
         className={cn(
-          "flex w-full flex-1 flex-col gap-10 pt-2 pb-[calc(5.5rem+env(safe-area-inset-bottom))] md:gap-12 md:pt-4 md:pb-16",
+          "flex w-full flex-1 flex-col",
           width === "read" && "max-w-[76rem]",
           width === "narrow" && "max-w-3xl"
         )}
       >
-        {children}
+        <SiteHeader
+          title={title}
+          dateline={dateline}
+          parent={parent}
+          actions={actions}
+        />
+        <div className="flex flex-1 flex-col gap-10 pt-2 pb-[calc(5.5rem+env(safe-area-inset-bottom))] md:gap-12 md:pt-4 md:pb-16">
+          {children}
+        </div>
       </div>
     </div>
   )

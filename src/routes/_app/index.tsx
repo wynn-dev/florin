@@ -66,7 +66,7 @@ function Overview() {
     </div>
   )
   return (
-    <Page {...header}>
+    <Page {...header} width="wide">
       <QueryState
         query={accounts}
         skeleton={<SkeletonChart />}

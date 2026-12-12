@@ -85,7 +85,7 @@ export function BudgetPage({
   return (
     <BudgetMoves month={month}>
       <Page title="Budget" dateline={!mobile && stepper} actions={actions}>
-        <div className="@container mx-auto w-full max-w-6xl min-w-0">
+        <div className="@container w-full min-w-0">
           {/* The phone header leaves too little room next to search and actions. */}
           {mobile && stepper}
           <QueryState
