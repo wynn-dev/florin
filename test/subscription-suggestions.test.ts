@@ -87,9 +87,10 @@ test("uses the freshest complete run when a service appears on two cards", () =>
 
 test("a just-posted month end is never charged twice or saved as the shorter February date", () => {
   const rows = charges(["2025-11-30", "2025-12-31", "2026-01-31"])
-  expect(suggestSubscriptions(rows, "2026-01-31")).toEqual([])
-  const [s] = suggestSubscriptions(rows, "2026-02-01")
-  expect(s.nextRenewal).toBe("2026-02-28")
+  const [s] = suggestSubscriptions(rows, "2026-01-31")
+  expect(s).toMatchObject({ anchor: "2026-01-31", nextRenewal: "2026-02-28" })
+  expect(s.charges[0].date).toBe("2026-01-31")
+  expect(nextRenewal(s.anchor, s.cadence, "2026-02-01")).toBe(s.nextRenewal)
   expect(nextRenewal(s.anchor, s.cadence, "2026-03-01")).toBe("2026-03-31")
 })
 
