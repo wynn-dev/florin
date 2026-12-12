@@ -71,7 +71,7 @@ export function takesCategory(
   return accounts.get(t.transferAccountId)?.onBudget === false
 }
 
-/** The category cell: the inline picker ("Categorise" when empty), or the transfer's other account. */
+/** The category cell: the inline picker ("Uncategorised" when empty), or the transfer's other account. */
 export function CategoryCell({
   t,
   accounts,
@@ -89,6 +89,7 @@ export function CategoryCell({
   return (
     <CategoryPicker
       variant="inline"
+      placeholder="Uncategorised"
       inlineLabel={`Category for ${payeeText(t) || t.accountName}`}
       disabled={disabled}
       value={t.categoryId ? { type: "category", id: t.categoryId } : null}

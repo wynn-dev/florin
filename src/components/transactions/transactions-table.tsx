@@ -10,8 +10,6 @@ import {
   formatDate,
   formatDayHeading,
   formatMoney,
-  formatMonthTick,
-  today,
   formatQuantity,
 } from "@/lib/format"
 import { CategoryList } from "@/components/category-picker"
@@ -41,7 +39,13 @@ import { DeleteDialog } from "./delete-dialog"
 import { Review } from "./review"
 import { TransactionFilters } from "./filters"
 import { ImportCsvDialog } from "./import-csv-dialog"
-import { CategoryCell, TruncatedText, payeeText, takesCategory } from "./parts"
+import {
+  CategoryCell,
+  TruncatedText,
+  payeeText,
+  takesCategory,
+  transferText,
+} from "./parts"
 import {
   transactionQueries,
   useDeleteTransactions,
@@ -123,18 +127,23 @@ export function TransactionsTable({
   const last = list.data?.pages.at(-1)
   const [queue, setQueue] = useState<Transaction[] | null>(null)
   const [deleting, setDeleting] = useState<Transaction[] | null>(null)
+  const [selectMode, setSelectMode] = useState(false)
   const [selected, setSelected] = useState<Set<number>>(() => new Set())
   const filterKey = JSON.stringify([filter, search.open])
   const [selectionKey, setSelectionKey] = useState(filterKey)
   if (filterKey !== selectionKey) {
     setSelectionKey(filterKey)
+    setSelectMode(false)
     setSelected(new Set())
     setQueue(null)
     setDeleting(null)
     setEditing(null)
   }
   const picked = rows.filter((t) => selected.has(t.id))
-  const clear = () => setSelected(new Set())
+  const clear = () => {
+    setSelected(new Set())
+    setSelectMode(false)
+  }
   const toggle = (id: number) => {
     const next = new Set(selected)
     if (next.has(id)) next.delete(id)
@@ -224,7 +233,7 @@ export function TransactionsTable({
   const sums = summary?.sums ?? []
   const scope = search.scope
   const problem = [list, accountList, categories].find((q) => q.isError)
-  const selecting = picked.length > 0
+  const selecting = picked.length > 0 || (compact && selectMode)
   const showBalance =
     scopedTo !== undefined &&
     runningBalance &&
@@ -318,6 +327,29 @@ export function TransactionsTable({
                 New transaction
               </Button>
             )}
+            {compact &&
+              (selecting ? (
+                <Button variant="ghost" size="sm" onClick={clear}>
+                  Cancel
+                </Button>
+              ) : (
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      aria-label="Ledger options"
+                    >
+                      <MoreHorizontalIcon />
+                    </Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="start">
+                    <DropdownMenuItem onSelect={() => setSelectMode(true)}>
+                      Select entries
+                    </DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              ))}
             {list.isFetching && <Spinner className="size-3" />}
           </div>
           {!scope && (
@@ -337,7 +369,7 @@ export function TransactionsTable({
         </div>
         <div inert={busy || !!(search.open && !editing)} aria-busy={busy}>
           {compact ? (
-            <PhoneList {...rowProps} />
+            <PhoneList {...rowProps} selecting={selecting} />
           ) : (
             <DesktopTable
               {...rowProps}
@@ -417,7 +449,7 @@ export function TransactionsTable({
         accountId={accountId}
       />
       <div className="min-w-0">{body}</div>
-      {selecting && (
+      {picked.length > 0 && (
         <BulkBar
           key={filterKey}
           count={picked.length}
@@ -567,7 +599,6 @@ function DesktopTable({
 
   const selecting = rows.some((t) => selected.has(t.id))
   const allSelected = selecting && rows.every((t) => selected.has(t.id))
-  const now = today()
   const before = items[0] ? items[0].start - offset : 0
   const after = items.length
     ? virtualizer.getTotalSize() - (items.at(-1)!.end - offset)
@@ -578,7 +609,7 @@ function DesktopTable({
       <table ref={ref} className="w-full table-fixed text-sm">
         <colgroup>
           <col className="w-8" />
-          <col className="w-24 @3xl:w-32" />
+          <col className="w-28 @3xl:w-32" />
           <col />
           <col className="w-[23%]" />
           {showAccount && <col className="hidden w-[21%] @3xl:table-column" />}
@@ -586,10 +617,14 @@ function DesktopTable({
           {showBalance && <col className="w-32 @3xl:w-36" />}
           <col className="w-9" />
         </colgroup>
-        <thead className="sticky top-0 z-10 bg-background">
-          <tr className="h-9 text-left [&>th]:text-kicker">
+        <thead className="sticky top-0 z-10 bg-background md:top-[49px]">
+          <tr className="group h-9 text-left [&>th]:text-kicker">
             <th>
               <Checkbox
+                className={cn(
+                  !selecting &&
+                    "opacity-0 group-focus-within:opacity-100 group-[:hover]:opacity-100 [@media(pointer:coarse)]:opacity-100"
+                )}
                 aria-label={`Select all ${rows.length} loaded entries`}
                 title={`Select all ${rows.length} loaded entries`}
                 checked={
@@ -650,55 +685,41 @@ function DesktopTable({
                     onCheckedChange={() => toggle(t.id)}
                     className={cn(
                       !selecting &&
-                        "opacity-0 group-hover:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100"
+                        "opacity-0 group-focus-within:opacity-100 group-[:hover]:opacity-100 [@media(pointer:coarse)]:opacity-100"
                     )}
                   />
                 </td>
-                <td className="text-muted-foreground tabular-nums">
+                <td className="pr-2 text-[13px] text-muted-foreground tabular-nums">
                   <time
                     dateTime={t.date}
-                    title={formatDayHeading(t.date)}
-                    className={
-                      first ? "flex items-baseline gap-1.5" : "sr-only"
-                    }
+                    title={formatDate(t.date)}
+                    className={first ? "block truncate" : "sr-only"}
                   >
-                    <span className="font-display text-xl font-medium tracking-tight text-foreground">
-                      {t.date.slice(8)}
-                    </span>
-                    <span className="text-xs">
-                      {t.date === now
-                        ? "Today"
-                        : formatMonthTick(
-                            t.date,
-                            t.date.slice(0, 4) !== now.slice(0, 4)
-                          )}
-                    </span>
+                    {formatDayHeading(t.date)}
                   </time>
                 </td>
                 <td className="pr-4">
                   <button
                     type="button"
-                    className="block w-full rounded-sm text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    className="block w-full rounded-sm text-left font-normal outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     onClick={() => onOpen(t)}
                   >
                     <TruncatedText
                       className={cn(
-                        "font-medium",
                         t.transferId && !t.categoryId && "text-muted-foreground"
                       )}
                     >
                       {name}
-                    </TruncatedText>
-                    <TruncatedText className="text-[13px] leading-4 text-muted-foreground empty:hidden">
-                      {pending && "Pending"}
-                      {pending && t.notes && " · "}
-                      {t.notes}
-                      {showAccount && (
-                        <span className="@3xl:hidden">
-                          {(pending || t.notes) && " · "}
-                          {t.accountName}
-                        </span>
-                      )}
+                      <span className="text-[13px] text-muted-foreground">
+                        {pending && " · pending"}
+                        {t.notes && ` · ${t.notes}`}
+                        {showAccount && (
+                          <span className="@3xl:hidden">
+                            {" "}
+                            · {t.accountName}
+                          </span>
+                        )}
+                      </span>
                     </TruncatedText>
                   </button>
                 </td>
@@ -917,6 +938,7 @@ function BulkBar({
 
 /** The phone list: days under sticky headings, payee over category, amount at the right. */
 function PhoneList({
+  selecting,
   linkedId,
   rows,
   accounts,
@@ -928,8 +950,7 @@ function PhoneList({
   showAccount,
   showBalance,
   dimCategorised,
-}: RowProps) {
-  const selecting = rows.some((t) => selected.has(t.id))
+}: RowProps & { selecting: boolean }) {
   const linkedRow = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
     linkedRow.current?.scrollIntoView({ block: "center" })
@@ -968,7 +989,7 @@ function PhoneList({
                 ref={linkedId === t.id ? linkedRow : undefined}
                 aria-current={linkedId === t.id ? "true" : undefined}
                 className={cn(
-                  "flex items-center gap-2 py-1 text-sm",
+                  "flex h-14 items-center gap-2 text-sm",
                   linkedId === t.id && "bg-ink/10",
                   selected.has(t.id) && "bg-ink/8",
                   dimCategorised &&
@@ -976,46 +997,67 @@ function PhoneList({
                     "text-muted-foreground"
                 )}
               >
-                <Checkbox
-                  checked={selected.has(t.id)}
-                  onCheckedChange={() => toggle(t.id)}
-                  aria-label={`Select ${name}`}
-                  className="relative after:absolute after:-inset-2"
-                />
+                {selecting && (
+                  <Checkbox
+                    checked={selected.has(t.id)}
+                    onCheckedChange={() => toggle(t.id)}
+                    aria-label={`Select ${name}`}
+                    className="relative after:absolute after:-inset-2"
+                  />
+                )}
                 <div className="min-w-0 flex-1">
                   <button
                     type="button"
-                    className="flex min-h-9 w-full items-center justify-between gap-2 pt-1 text-left font-medium"
+                    className="block h-7 w-full truncate pt-1.5 text-left font-normal"
                     onClick={() => onOpen(t)}
                   >
-                    <span className="truncate">{name}</span>
-                    {currency && (
-                      <Money cents={t.amount} signed currency={currency} />
-                    )}
+                    {name}
                   </button>
-                  <div className="flex h-9 items-center justify-between gap-2 text-[13px] text-muted-foreground">
-                    <div className="min-w-0 flex-1 [&>button]:text-[13px]">
+                  <div className="flex h-7 min-w-0 items-center pb-1 text-[13px] text-muted-foreground [&>button]:h-7 [&>button]:text-[13px]">
+                    {selecting ? (
+                      <button
+                        type="button"
+                        className="w-full truncate text-left"
+                        onClick={() => onOpen(t)}
+                      >
+                        {t.categoryName ??
+                          (t.transferId
+                            ? transferText(t)
+                            : takesCategory(t, accounts)
+                              ? "Uncategorised"
+                              : "")}
+                      </button>
+                    ) : (
                       <CategoryCell
                         t={t}
                         accounts={accounts}
-                        disabled={selecting}
                         onPick={(id) => onCategorise(t, id)}
                       />
-                    </div>
-                    <button
-                      type="button"
-                      className="h-full max-w-1/2 truncate"
-                      onClick={() => onOpen(t)}
-                    >
-                      {t.status === "pending" && "Pending · "}
-                      {showAccount
-                        ? t.accountName
-                        : showBalance && t.balance !== undefined && currency
-                          ? formatMoney(t.balance, currency)
-                          : formatDate(t.date)}
-                    </button>
+                    )}
                   </div>
                 </div>
+                <button
+                  type="button"
+                  className="flex h-full max-w-[50%] flex-col items-end justify-center gap-0.5 text-right"
+                  onClick={() => onOpen(t)}
+                >
+                  {currency && (
+                    <Money
+                      cents={t.amount}
+                      signed
+                      currency={currency}
+                      className="font-medium"
+                    />
+                  )}
+                  <span className="max-w-full truncate text-[13px] text-muted-foreground">
+                    {t.status === "pending" && "Pending · "}
+                    {showAccount
+                      ? t.accountName
+                      : showBalance && t.balance !== undefined && currency
+                        ? formatMoney(t.balance, currency)
+                        : formatDate(t.date)}
+                  </span>
+                </button>
               </div>
             )
           })}

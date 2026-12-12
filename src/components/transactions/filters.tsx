@@ -65,7 +65,7 @@ export function TransactionFilters({
           search.scope !== "budget" &&
           search.scope !== "income")) && (
         <Button
-          variant={uncategorized ? "secondary" : "ghost"}
+          variant="ghost"
           aria-pressed={!!uncategorized}
           className="order-1 gap-1.5 px-2 font-normal aria-pressed:text-ink md:order-4 md:ml-auto"
           onClick={() =>
@@ -86,7 +86,7 @@ export function TransactionFilters({
         {accountId === undefined && (
           <WithClear
             active={!!search.accountId || !!search.accountIds}
-            label="accounts"
+            label="Account"
             onClear={clearAccount}
           >
             <AccountFilter
@@ -98,7 +98,7 @@ export function TransactionFilters({
         )}
         <WithClear
           active={!!(search.from || search.to)}
-          label="dates"
+          label="Date"
           onClear={() => set({ from: undefined, to: undefined })}
         >
           <DateFilter
@@ -109,7 +109,7 @@ export function TransactionFilters({
         </WithClear>
         <WithClear
           active={!!search.categoryIds}
-          label="categories"
+          label="Category"
           onClear={() => set({ categoryIds: undefined })}
         >
           <CategoryFilter
@@ -162,17 +162,18 @@ function WithClear({
   return (
     <div
       className={cn(
-        "inline-flex max-w-full items-center rounded-md",
+        "inline-flex max-w-full items-center",
         active &&
-          "bg-ink/8 pr-1 text-ink [&>button:first-child]:pr-1 [&>button:first-child]:text-ink [&>button:first-child>svg]:hidden"
+          "pl-2 text-sm [&>button:first-of-type]:px-1 [&>button:first-of-type>svg]:hidden"
       )}
     >
+      {active && <span className="text-muted-foreground">{label}:</span>}
       {children}
       {active && (
         <Button
           variant="ghost"
           size="icon-xs"
-          aria-label={`Clear ${label}`}
+          aria-label={`Clear ${label.toLowerCase()}`}
           onClick={onClear}
         >
           <XIcon />
@@ -541,10 +542,10 @@ function ChangeChip({ id, onRemove }: { id: number; onRemove: () => void }) {
   )
 }
 
-/** "Payee · Bol.com", from Settings › Payees; removable. */
+/** "Payee: Bol.com", from Settings › Payees; removable. */
 function PayeeChip({ id, onRemove }: { id: number; onRemove: () => void }) {
   const name = useQuery(transactionQueries.lastForPayee(id)).data?.payeeName
-  return <Chip onRemove={onRemove}>Payee · {name ?? `#${id}`}</Chip>
+  return <Chip onRemove={onRemove}>Payee: {name ?? `#${id}`}</Chip>
 }
 
 function Chip({
@@ -555,7 +556,7 @@ function Chip({
   onRemove: () => void
 }) {
   return (
-    <span className="inline-flex h-8 max-w-full items-center gap-1 rounded-md bg-ink/8 pr-1 pl-3 text-sm text-ink">
+    <span className="inline-flex h-8 max-w-full items-center gap-1 pr-1 pl-2 text-sm">
       <span className="truncate">{children}</span>
       <Button
         variant="ghost"

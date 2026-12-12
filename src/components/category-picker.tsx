@@ -312,8 +312,7 @@ export function CategoryPicker({
             disabled={disabled}
             className={cn(
               "-mx-2 flex h-9 max-w-full items-center rounded-md px-2 text-left text-sm outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 aria-expanded:bg-muted",
-              !label &&
-                "font-medium text-ink underline decoration-dotted underline-offset-4",
+              !label && "drill text-muted-foreground",
               className
             )}
           >
