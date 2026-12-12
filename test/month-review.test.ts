@@ -2,6 +2,7 @@ import { beforeAll, expect, test } from "vitest"
 import { useTempHome } from "./setup"
 import {
   canCompare,
+  composition,
   drivers,
   entries,
   period,
@@ -58,7 +59,7 @@ beforeAll(() => {
   ])
 })
 
-test("net refunds lower the running total; drivers compare only matching dates and include uncategorised", () => {
+test("refunds lower the total; uncategorised is in spending but not the category ranking", () => {
   const daily = data.spendingByDay(month)
   const selected = period(daily, to)
   expect(selected).toEqual({ from, to })
@@ -69,8 +70,8 @@ test("net refunds lower the running total; drivers compare only matching dates a
   expect(canCompare(report)).toBe(true)
   expect(drivers(report).map((c) => [c.name, c.change])).toEqual([
     ["Groceries", -1750],
-    ["Uncategorised", 200],
     ["Rent", 100],
+    ["Shopping", 50],
   ])
 })
 
@@ -107,18 +108,46 @@ test("goal exclusions and categorised transfers affect the plan, not the spendin
   })
 })
 
-test("entry links carry the exact scope; uncategorised differs from all spending", () => {
+test("entry links carry the exact spending scope and optional category", () => {
   expect(entries(from, to)).toEqual({ scope: "spending", from, to })
-  expect(entries(from, to, null)).toEqual({
-    scope: "spending",
-    from,
-    to,
-    uncategorized: true,
-  })
   expect(entries(from, to, groceries)).toEqual({
     scope: "spending",
     from,
     to,
     categoryIds: [groceries],
   })
+})
+
+test("wealth uses converted closing balances, keeps overdrafts in owed and does not total missing rates", () => {
+  const parts = composition(
+    [
+      { id: 1, end: 15000 },
+      { id: 2, end: -1250 },
+      { id: 3, end: 5500 },
+      { id: 4, end: 100 },
+      { id: 5, end: -250 },
+    ],
+    [
+      { id: 1, type: "checking" },
+      { id: 2, type: "cash" },
+      { id: 3, type: "investment" },
+      { id: 4, type: "credit" },
+      { id: 5, type: "loan" },
+    ]
+  )
+  expect(parts).toEqual([
+    { label: "Cash", value: 15000 },
+    { label: "Investments", value: 5500 },
+    { label: "Other", value: 100 },
+    { label: "Owed", value: 1500 },
+  ])
+  expect(
+    composition(
+      [
+        { id: 1, end: 1000 },
+        { id: 2, end: null },
+      ],
+      []
+    )
+  ).toEqual([])
 })

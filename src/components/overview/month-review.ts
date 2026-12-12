@@ -1,5 +1,9 @@
-import type { SpendingByDay, SpendingReport } from "@/shared/reports"
-import type { BudgetMonth } from "@/shared/types"
+import type {
+  NetWorthAccount,
+  SpendingByDay,
+  SpendingReport,
+} from "@/shared/reports"
+import type { Account, BudgetMonth } from "@/shared/types"
 import { addDays, firstDay, lastDay } from "@/lib/format"
 
 // The server's last point is today in the configured time zone. Ignore a
@@ -29,19 +33,18 @@ export function drivers(report: SpendingReport) {
       ...row,
       change: compare ? row.amount - row.previous : row.amount,
     }))
-    .filter((row) => row.change !== 0)
+    .filter((row) => row.categoryId !== null && row.change !== 0)
     .sort((a, b) => Math.abs(b.change) - Math.abs(a.change))
     .slice(0, 3)
 }
 
-export function entries(from: string, to: string, categoryId?: number | null) {
-  const category =
-    categoryId === null
-      ? { uncategorized: true }
-      : categoryId
-        ? { categoryIds: [categoryId] }
-        : {}
-  return { scope: "spending" as const, from, to, ...category }
+export function entries(from: string, to: string, categoryId?: number) {
+  return {
+    scope: "spending" as const,
+    from,
+    to,
+    categoryIds: categoryId ? [categoryId] : undefined,
+  }
 }
 
 // The full calendar month, not the chart selection. A goal excludes selected
@@ -61,4 +64,33 @@ export function planProgress({
       to: lastDay(month),
     },
   }
+}
+
+// Use converted closing balances from the wealth report, not native account
+// balances. A loan or card in credit is an asset but not cash. All negative
+// balances contribute to liabilities, even overdrafts in a cash account.
+export function composition(
+  rows: Pick<NetWorthAccount, "id" | "end">[],
+  accounts: Pick<Account, "id" | "type">[]
+) {
+  const types = new Map(accounts.map((a) => [a.id, a.type]))
+  let cash = 0,
+    investments = 0,
+    owed = 0,
+    other = 0
+  for (const { id, end } of rows) {
+    if (end === null) return []
+    const type = types.get(id)
+    if (end < 0) owed -= end
+    else if (type === "investment") investments += end
+    else if (type === "checking" || type === "savings" || type === "cash")
+      cash += end
+    else other += end
+  }
+  return [
+    { label: "Cash", value: cash },
+    { label: "Investments", value: investments },
+    ...(other ? [{ label: "Other", value: other }] : []),
+    { label: "Owed", value: owed },
+  ]
 }
