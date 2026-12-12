@@ -1,11 +1,7 @@
 import { beforeAll, expect, test } from "vitest"
 import { useTempHome } from "./setup"
 import * as data from "@/server/data"
-import {
-  ledgerRows,
-  ledgerSums,
-  nextOffset,
-} from "@/components/transactions/ledger"
+import { nextOffset } from "@/components/transactions/ledger"
 import {
   toFilter,
   validateTransactionSearch,
@@ -62,9 +58,7 @@ beforeAll(() => {
 
 function entries(input: TransactionSearch) {
   const search = validateTransactionSearch({ ...range, ...input })
-  const accounts = new Map(data.listAccounts().map((a) => [a.id, a]))
-  const page = data.listTransactions(toFilter(search))
-  return ledgerRows(page.items, search, accounts, data.listCategoryGroups())
+  return data.listTransactions(toFilter(search)).items
 }
 function sum(search: TransactionSearch) {
   return entries(search).reduce((n, t) => n + t.amount, 0)
@@ -87,9 +81,10 @@ test("follow report and budget scopes without reclassifying refunds or transfers
       data.cashFlowReport({ ...range, accountIds }).months[0].net
     )
   }
-  expect(
-    ledgerSums(entries({}), new Map(data.listAccounts().map((a) => [a.id, a])))
-  ).toContainEqual({ currency: "USD", amount: -900 })
+  expect(data.listTransactions(range).sums).toContainEqual({
+    currency: "USD",
+    amount: -900,
+  })
 })
 
 test("existing search fields survive a scoped link; a single account retains its balance", () => {
@@ -105,6 +100,8 @@ test("existing search fields survive a scoped link; a single account retains its
   expect(search.accountIds).toEqual([checking, savings])
   expect(toFilter(search)).toMatchObject({
     categoryIds: [3, 4],
+    scope: "spending",
+    accountIds: [checking, savings],
     search: "42.1",
     payeeId: 3,
     change: 7,
@@ -123,4 +120,64 @@ test("a page of kept review rows doesn't skip the server's next match", () => {
   expect(nextOffset(page, [page], 0, true)).toBe(0)
   const end = { ...page, total: 1 }
   expect(nextOffset(end, [page, end], 0, true)).toBeUndefined()
+})
+
+test("scope and account subset apply before counts, sums and pagination", () => {
+  const query = {
+    ...range,
+    scope: "spending" as const,
+    accountIds: [checking, savings],
+    limit: 1,
+  }
+  const first = data.listTransactions(query)
+  const second = data.listTransactions({ ...query, offset: 1 })
+  expect(first.total).toBe(5)
+  expect(first.items.map((t) => t.amount)).toEqual([300])
+  expect(second.items.map((t) => t.amount)).toEqual([-300])
+  expect(second.sums).toEqual([
+    { currency: "EUR", amount: -data.spendingReport(query).total },
+  ])
+  expect(first.sums).toEqual(second.sums)
+  expect(data.listTransactions({ ...query, offset: 5 }).items).toEqual([])
+  expect(
+    data.listTransactions({ ...query, scope: "cash", accountIds: [99999] })
+  ).toEqual({ items: [], total: 0, sums: [] })
+  expect(
+    data
+      .listTransactions({ ...range, accountIds: [savings] })
+      .items.every((t) => t.accountId === savings)
+  ).toBe(true)
+  expect(() =>
+    data.listTransactions({ ...range, scope: "other" as never })
+  ).toThrow(/scope/)
+  expect(() => data.listTransactions({ ...range, accountIds: [0] })).toThrow(
+    /accountIds/
+  )
+})
+
+test("inclusive days, pending rows, income corrections and zero-net refunds keep their evidence", () => {
+  const categoryId = data
+    .listCategoryGroups()
+    .find((g) => g.isIncome)!
+    .categories.find((c) => c.name === "Income")!.id
+  const base = { accountId: checking, categoryId: groceries }
+  data.createTransactions("person", [
+    { ...base, date: "2026-04-30", amount: -900 },
+    { ...base, date: "2026-05-01", amount: -400, status: "pending" },
+    { ...base, date: "2026-05-31", amount: 400 },
+    { ...base, date: "2026-05-31", amount: -250, categoryId },
+    { ...base, date: "2026-06-01", amount: 800 },
+  ])
+  const month = { from: "2026-05-01", to: "2026-05-31" }
+  expect(data.listTransactions({ ...month, scope: "spending" })).toMatchObject({
+    total: 2,
+    sums: [{ amount: 0 }],
+  })
+  expect(sum({ ...month, scope: "income" })).toBe(-250)
+  expect(sum({ ...month, scope: "spending", to: month.from })).toBe(-400)
+  expect(sum({ ...month, scope: "spending", from: month.to })).toBe(400)
+  expect(
+    data.listTransactions({ ...month, scope: "spending", status: "pending" })
+      .total
+  ).toBe(1)
 })

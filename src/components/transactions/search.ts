@@ -7,7 +7,7 @@ import {
   formatDate,
   lastDay,
 } from "@/lib/format"
-import type { TransactionFilter } from "@/shared/types"
+import type { TransactionFilter, TransactionScope } from "@/shared/types"
 
 export const scopes = {
   spending: "Spending",
@@ -15,11 +15,10 @@ export const scopes = {
   goal: "Goal spending",
   budget: "Budget activity",
   cash: "Net cash flow",
-} as const
+} as const satisfies Record<TransactionScope, string>
 
 export type TransactionSearch = {
-  /** Preserve report semantics that aren't filters on the transactions API. */
-  scope?: keyof typeof scopes
+  scope?: TransactionScope
   accountIds?: number[]
   search?: string
   accountId?: number
@@ -98,6 +97,8 @@ export function toFilter(
 ): TransactionFilter {
   return {
     search: search.search?.trim() || undefined,
+    scope: search.scope,
+    accountIds: search.accountIds,
     accountId: accountId ?? search.accountId,
     payeeId: search.payeeId,
     categoryIds: search.categoryIds,

@@ -39,7 +39,6 @@ import {
 } from "@/components/ui/tooltip"
 import { DeleteDialog } from "./delete-dialog"
 import { Review } from "./review"
-import { ledgerRows, ledgerSums } from "./ledger"
 import { TransactionFilters } from "./filters"
 import { ImportCsvDialog } from "./import-csv-dialog"
 import { CategoryCell, TruncatedText, payeeText, takesCategory } from "./parts"
@@ -100,9 +99,8 @@ export function TransactionsTable({
   const filter = toFilter(search, accountId)
   const scopedTo = accountId ?? search.accountId
 
-  const narrow = !!(search.scope || search.accountIds)
   const list = useInfiniteQuery({
-    ...transactionQueries.list(filter, narrow ? 1000 : undefined),
+    ...transactionQueries.list(filter),
     refetchOnWindowFocus: !search.uncategorized,
   })
   const accountList = useQuery(queries.accounts())
@@ -118,20 +116,14 @@ export function TransactionsTable({
   const importCsv = onImport ?? (() => setImporting(true))
 
   const rows = useMemo(
-    () =>
-      ledgerRows(
-        list.data?.pages.flatMap((p) => p.items) ?? [],
-        search,
-        accounts,
-        categories.data ?? []
-      ),
-    [list.data, search, accounts, categories.data]
+    () => list.data?.pages.flatMap((page) => page.items) ?? [],
+    [list.data]
   )
   const last = list.data?.pages.at(-1)
   const [queue, setQueue] = useState<Transaction[] | null>(null)
   const [deleting, setDeleting] = useState<Transaction[] | null>(null)
   const [selected, setSelected] = useState<Set<number>>(() => new Set())
-  const filterKey = JSON.stringify([filter, search.scope, search.accountIds])
+  const filterKey = JSON.stringify(filter)
   const [selectionKey, setSelectionKey] = useState(filterKey)
   if (filterKey !== selectionKey) {
     setSelectionKey(filterKey)
@@ -171,21 +163,14 @@ export function TransactionsTable({
   const loadMore = () => {
     if (more) void list.fetchNextPage()
   }
-  useEffect(() => {
-    // A report may match nothing on this page but have matches further back.
-    if (!rows.length && more) void list.fetchNextPage()
-  }, [rows.length, more, list.fetchNextPage])
   const pending = search.uncategorized
     ? rows.filter((t) => t.categoryId === null && takesCategory(t, accounts))
     : []
-  const localTotals = narrow || search.uncategorized
-  const partial = !!localTotals && list.hasNextPage
-  const count = localTotals ? rows.length : (last?.total ?? 0)
-  const sums = partial
-    ? []
-    : localTotals
-      ? ledgerSums(rows, accounts)
-      : (last?.sums ?? [])
+  // Keep the original review batch in place even as categorisation removes
+  // entries from the server result. Subsequent pages see only the remainder.
+  const summary = search.uncategorized ? list.data?.pages[0] : last
+  const count = summary?.total ?? 0
+  const sums = summary?.sums ?? []
   const problem = [list, accountList, categories].find((q) => q.isError)
   const selecting = picked.length > 0
   const showBalance =
@@ -217,12 +202,7 @@ export function TransactionsTable({
         retrying={problem.isFetching}
       />
     )
-  } else if (
-    !list.data ||
-    !categories.data ||
-    !accountList.data ||
-    (!rows.length && list.hasNextPage)
-  ) {
+  } else if (!list.data || !categories.data || !accountList.data) {
     body = <TableSkeleton />
   } else if (!rows.length) {
     body = hasFilters(search, accountId !== undefined) ? (
@@ -263,7 +243,6 @@ export function TransactionsTable({
           <div className="flex flex-wrap items-center gap-2">
             <span>
               {formatQuantity(count)} {count === 1 ? "entry" : "entries"}
-              {partial && " loaded"}
             </span>
             {search.uncategorized &&
               !selecting &&
@@ -278,7 +257,7 @@ export function TransactionsTable({
                 </Button>
               ) : (
                 <span className="text-positive">
-                  {partial ? "Page reviewed" : "Reviewed"}
+                  {list.hasNextPage ? "Page reviewed" : "Reviewed"}
                 </span>
               ))}
             {!onAdd && (

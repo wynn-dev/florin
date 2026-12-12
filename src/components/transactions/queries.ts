@@ -41,12 +41,12 @@ export function qs(params: object): string {
 }
 
 export const transactionQueries = {
-  list: (filter: TransactionFilter, limit = PAGE_SIZE) =>
+  list: (filter: TransactionFilter) =>
     infiniteQueryOptions({
-      queryKey: ["transactions", "list", filter, limit],
+      queryKey: ["transactions", "list", filter],
       queryFn: ({ pageParam }) =>
         api<TransactionPage>(
-          `/transactions${qs({ ...filter, limit, offset: pageParam })}`
+          `/transactions${qs({ ...filter, limit: PAGE_SIZE, offset: pageParam })}`
         ),
       initialPageParam: 0,
       getNextPageParam: (last, pages, offset) =>
