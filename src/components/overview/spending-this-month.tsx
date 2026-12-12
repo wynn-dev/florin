@@ -19,6 +19,7 @@ import {
   formatDate,
   formatMoney,
   formatMonthShort,
+  formatQuantity,
 } from "@/lib/format"
 
 export function SpendingThisMonth({
@@ -60,8 +61,9 @@ export function SpendingThisMonth({
     <section className="@container min-w-0 text-sm">
       <div className="flex items-center justify-between gap-2">
         <h2 className="text-kicker">
-          Net spending · {formatDate(range.from)}
-          {day > 1 && ` – ${formatDate(to)}`}
+          {spent < 0 ? "Net spending" : "Spent"} ·{" "}
+          {day > 1 && `${formatQuantity(1)}–`}
+          {formatQuantity(day)} {formatMonthShort(current.month)}
         </h2>
         <Link
           to="/transactions"
@@ -87,7 +89,12 @@ export function SpendingThisMonth({
       <div className="mt-1 flex min-h-6 flex-wrap items-center justify-between gap-x-3 gap-y-1">
         {compare && prior !== undefined ? (
           <>
-            <p>
+            <Link
+              to="/reports/$report"
+              params={{ report: "spending" }}
+              search={{ range: "custom", from: range.from, to }}
+              className="drill inline-flex min-h-11 items-center gap-1 md:min-h-9"
+            >
               <span className="font-medium tabular-nums">
                 {delta === 0
                   ? "Same"
@@ -97,7 +104,7 @@ export function SpendingThisMonth({
                 {" "}
                 {delta === 0 ? "as" : "than"} this time last month
               </span>
-            </p>
+            </Link>
             <Link
               to="/transactions"
               search={entries(
@@ -222,91 +229,78 @@ function Breakdown({
         </Link>
       </div>
       {rows.length ? (
-        <table className="mt-2 w-full table-fixed text-right [overflow-wrap:anywhere] tabular-nums">
-          <thead className="text-kicker">
-            <tr>
-              <th className="w-1/3 py-2 text-left font-normal">
-                Category · {currency}
-              </th>
-              {compare && (
-                <th className="hidden font-normal sm:table-cell">
-                  {formatMonthShort(previousFrom)}
-                </th>
-              )}
-              <th className="font-normal">{formatMonthShort(from)}</th>
-              {compare && <th className="font-normal">Change</th>}
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map(({ categoryId, name, amount, previous, change }) => {
-              const now = entries(from, to, categoryId)
-              const before = entries(previousFrom, previousTo, categoryId)
-              return (
-                <tr
-                  key={categoryId ?? "none"}
-                  className="group border-rule border-t hover:bg-muted/50"
-                >
-                  <th className="text-left font-medium">
-                    <Link
-                      to="/transactions"
-                      search={compare && !amount ? before : now}
-                      className="block truncate py-3 decoration-dotted underline-offset-4 group-hover:underline focus-visible:underline md:py-2.5"
-                      title={name}
-                    >
-                      {name}
-                    </Link>
-                  </th>
+        <div className="mt-2 tabular-nums">
+          <div className="text-kicker flex items-center justify-between py-2">
+            <span>Category · {currency}</span>
+            {compare && (
+              <span>
+                {formatMonthShort(previousFrom)} → {formatMonthShort(from)}
+              </span>
+            )}
+          </div>
+          {rows.map(({ categoryId, name, amount, previous, change }) => {
+            const before = compare && !amount
+            return (
+              <Link
+                key={categoryId}
+                to="/transactions"
+                aria-label={`${name}, ${formatMoney(change, currency, { signed: compare })}. Open ${formatMonthShort(before ? previousFrom : from)} entries`}
+                search={entries(
+                  before ? previousFrom : from,
+                  before ? previousTo : to,
+                  categoryId ?? undefined
+                )}
+                className="group border-rule flex min-h-11 items-center gap-3 border-t py-2 hover:bg-muted/50 md:min-h-10"
+              >
+                <span className="flex min-w-0 flex-1 flex-col @md:flex-row @md:items-center @md:justify-between @md:gap-3">
+                  <span
+                    className="truncate font-medium group-hover:underline"
+                    title={name}
+                  >
+                    {name}
+                  </span>
                   {compare && (
-                    <td className="hidden text-muted-foreground sm:table-cell">
-                      <Link
-                        to="/transactions"
-                        search={before}
-                        className="drill block py-3 pl-1 md:py-2.5"
-                      >
-                        <Money
-                          cents={previous}
-                          currency={currency}
-                          symbol={false}
-                          className="whitespace-normal"
-                        />
-                      </Link>
-                    </td>
-                  )}
-                  <td>
-                    <Link
-                      to="/transactions"
-                      search={now}
-                      className="drill block py-3 pl-1 md:py-2.5"
-                    >
+                    <span className="truncate text-[13px] text-muted-foreground @md:shrink-0">
+                      <Money
+                        cents={previous}
+                        currency={currency}
+                        symbol={false}
+                      />{" "}
+                      →{" "}
                       <Money
                         cents={amount}
                         currency={currency}
                         symbol={false}
-                        className="whitespace-normal"
                       />
-                    </Link>
-                  </td>
-                  {compare && (
-                    <td className="pl-1 font-medium">
-                      <Money
-                        cents={change}
-                        currency={currency}
-                        symbol={false}
-                        signed
-                        className="whitespace-normal text-foreground"
-                      />
-                    </td>
+                    </span>
                   )}
-                </tr>
-              )
-            })}
-          </tbody>
-        </table>
+                </span>
+                <Money
+                  cents={change}
+                  currency={currency}
+                  symbol={false}
+                  signed={compare}
+                  className="min-w-16 text-right font-medium text-foreground @md:min-w-20"
+                />
+                {compare && (
+                  <span aria-hidden className="w-12 @md:w-16">
+                    <span
+                      className="block h-[3px] bg-chart-ink"
+                      style={{
+                        width: `${100 * Math.abs(change / rows[0].change)}%`,
+                      }}
+                    />
+                  </span>
+                )}
+              </Link>
+            )
+          })}
+        </div>
       ) : (
         <p className="py-4 text-muted-foreground">
           {compare
-            ? "No net changes by category."
-            : "No net spending in this period."}
+            ? "No changes in categorised spending."
+            : "No categorised spending in this period."}
         </p>
       )}
     </>

@@ -1,8 +1,9 @@
 import { useQuery } from "@tanstack/react-query"
 import { Link, createFileRoute } from "@tanstack/react-router"
+import { ArrowRightIcon } from "lucide-react"
 import { ConnectBankDialog } from "@/components/connections/enable-banking/connect-bank-dialog"
 import { live } from "@/components/overview/live"
-import { NeedsAttention } from "@/components/overview/needs-attention"
+import { syncSummary, useConnections } from "@/components/sync-status"
 import { NetWorth } from "@/components/overview/net-worth"
 import { SpendingThisMonth } from "@/components/overview/spending-this-month"
 import { ThisMonth } from "@/components/overview/this-month"
@@ -11,7 +12,7 @@ import { QueryState, SkeletonChart } from "@/components/states"
 import { RenewalsEntry } from "@/components/subscriptions/renewals-entry"
 import { Button } from "@/components/ui/button"
 import { queries } from "@/lib/api"
-import { currentMonth } from "@/lib/format"
+import { currentMonth, formatMonth } from "@/lib/format"
 
 export const Route = createFileRoute("/_app/")({
   validateSearch: (raw: Record<string, unknown>): { through?: string } => ({
@@ -37,6 +38,13 @@ function Overview() {
     ...live,
     enabled: !!accounts.data?.length,
   })
+  const month = daily.data?.current.month ?? currentMonth()
+  const connections = useConnections()
+  const sync = syncSummary(connections)
+  const header = {
+    title: formatMonth(month).replace(/\s*\d{4}$/, ""),
+    dateline: sync?.tone === "ok" ? sync.text : undefined,
+  }
   const { through } = Route.useSearch()
   const navigate = Route.useNavigate()
   const renewals = (
@@ -46,13 +54,13 @@ function Overview() {
   )
   return (
     <Page
-      title="Home"
+      {...header}
       actions={
         <Link
           to="/activity"
-          className="inline-flex min-h-11 items-center text-[13px] text-muted-foreground hover:text-foreground md:min-h-9"
+          className="inline-flex min-h-11 items-center gap-1 text-[13px] text-muted-foreground hover:text-foreground md:min-h-9"
         >
-          Activity
+          Activity <ArrowRightIcon className="size-3.5" />
         </Link>
       }
     >
@@ -111,9 +119,9 @@ function Overview() {
                   <aside className="border-rule flex min-w-0 flex-col gap-6 border-t pt-5 lg:border-t-0 lg:border-l lg:pt-0 lg:pl-8 xl:pl-10">
                     <ThisMonth
                       currency={currency}
-                      month={daily.data?.current.month ?? currentMonth()}
+                      month={month}
+                      connections={connections}
                     />
-                    <NeedsAttention />
                     {renewals}
                     <NetWorth currency={currency} accounts={all} />
                   </aside>

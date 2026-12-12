@@ -1,4 +1,6 @@
 import { useState } from "react"
+import { useNavigate } from "@tanstack/react-router"
+import { entries } from "./month-review"
 import type { SpendingByDay } from "@/shared/reports"
 import { addDays, firstDay, formatDate, formatMoney } from "@/lib/format"
 import { cn } from "@/lib/utils"
@@ -20,6 +22,7 @@ export function MonthChart({
   onPreview: (day: number | null) => void
   onSelect: (day: number) => void
 }) {
+  const navigate = useNavigate()
   const current = data.current.days
   const count = current.length
   const previous = compare ? data.previous.days.slice(0, count) : []
@@ -37,7 +40,7 @@ export function MonthChart({
   const money = (value: number) => formatMoney(value, currency)
   const prior = previous[index]
   const ticks = Math.min(count - 1, 4)
-  const marks = [...new Set([high, Math.round((low + high) / 2), low])]
+  const marks = [high, low]
   const labels = marks.map((value) =>
     formatMoney(value, currency, { compact: true })
   )
@@ -125,6 +128,15 @@ export function MonthChart({
         aria-label="Spending through date"
         aria-valuetext={`${formatDate(date)}, ${money(current[index])}${prior !== undefined ? `, versus ${money(prior)} last month` : ""}`}
         className="absolute -inset-x-2 -top-3 h-[calc(100%+3rem)] w-[calc(100%+1rem)] cursor-ew-resize appearance-none bg-transparent opacity-0"
+        onKeyDown={(event) => {
+          if (event.key === "Enter") {
+            event.preventDefault()
+            void navigate({
+              to: "/transactions",
+              search: entries(firstDay(data.current.month), date),
+            })
+          }
+        }}
         onPointerDown={() => setDragging(true)}
         onPointerUp={(e) => {
           setDragging(false)

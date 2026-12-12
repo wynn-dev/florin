@@ -1,50 +1,114 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { Link } from "@tanstack/react-router"
+import { ArrowRightIcon } from "lucide-react"
 import { toast } from "sonner"
 import { live } from "./live"
 import type { AttentionItem } from "@/shared/attention"
+import type { BudgetMonth } from "@/shared/types"
+import type { Connection } from "@/components/sync-status"
+import { ConnectionList } from "@/components/sync-status"
+import { Money } from "@/components/money"
+import { transactionQueries } from "@/components/transactions/queries"
 import { QueryState } from "@/components/states"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { api, queries } from "@/lib/api"
 
-/**
- * Up to five things for the person: theirs first (renew a bank's access, fix
- * a failed sync), then what agents haven't got to in a day. One action each.
- */
-export function NeedsAttention() {
-  const query = useQuery({
-    ...queries.attention(),
-    ...live,
-    // The plan already lists these balances with direct links to fix them.
-    select: ({ items }) => ({
-      items: items.filter(
-        (item) => item.id !== "unassigned" && !item.id.startsWith("overspent:")
-      ),
-    }),
-  })
-  if (query.data?.items.length === 0) return null
+// Keep the bank and IBKR recovery actions from Attention. The ledger count
+// includes recent entries too, even during the agent's 24-hour grace period.
+export function NeedsAttention({
+  connections,
+  budget,
+  currency,
+}: {
+  connections: Connection[]
+  budget?: BudgetMonth
+  currency: string
+}) {
+  const query = useQuery({ ...queries.attention(), ...live })
+  const review = useQuery({ ...transactionQueries.uncategorized(), ...live })
+  const person = query.data?.items.filter((item) => item.who === "person")
+  const problems = connections.filter(
+    (c) =>
+      c.problem &&
+      !person?.some((item) => item.id === c.key.replace(/^bank-/, "bank:"))
+  )
+  const over =
+    budget?.groups
+      .flatMap((g) => g.categories)
+      .filter((c) => c.available < 0)
+      .sort((a, b) => a.available - b.available) ?? []
+  if (
+    person?.length === 0 &&
+    !problems.length &&
+    review.data === 0 &&
+    !over.length
+  )
+    return null
   return (
-    <section className="border-rule flex flex-col gap-2 border-t pt-5">
-      <h2 className="text-title">Needs attention</h2>
+    <section className="border-rule flex flex-col gap-2 border-t pt-5 text-sm">
+      <h2 className="text-title">Needs you</h2>
       <QueryState
         query={query}
-        skeleton={
-          <div className="flex flex-col gap-3 py-1" aria-hidden>
-            <Skeleton className="h-4 w-4/5" />
-            <Skeleton className="h-4 w-3/5" />
-          </div>
-        }
+        skeleton={<Skeleton className="h-5 w-full" />}
+        error="Couldn’t load connection alerts."
       >
-        {({ items }) => (
-          <ul className="-mx-2 flex flex-col">
-            {items.map((item) => (
-              <Row key={item.id} item={item} />
-            ))}
-          </ul>
-        )}
+        {() =>
+          person?.length ? (
+            <ul className="-mx-2">
+              {person.map((item) => (
+                <Row key={item.id} item={item} />
+              ))}
+            </ul>
+          ) : null
+        }
       </QueryState>
+      {problems.length > 0 && <ConnectionList connections={problems} />}
+      <QueryState
+        query={review}
+        skeleton={<Skeleton className="h-5 w-full" />}
+        error="Couldn’t count uncategorised entries."
+      >
+        {(count) =>
+          count > 0 && (
+            <Link
+              to="/transactions"
+              search={{ uncategorized: true }}
+              className="-mx-2 flex min-h-11 items-center justify-between gap-2 rounded-md px-2 hover:bg-muted/60 md:min-h-10"
+            >
+              {count} {count === 1 ? "entry needs" : "entries need"} a category{" "}
+              <ArrowRightIcon className="size-3.5 text-muted-foreground" />
+            </Link>
+          )
+        }
+      </QueryState>
+      {budget &&
+        over.slice(0, 3).map((c) => (
+          <Link
+            key={c.id}
+            to="/budget/$month"
+            params={{ month: budget.month }}
+            search={{ categoryId: c.id }}
+            className="-mx-2 flex min-h-11 items-center gap-2 rounded-md px-2 hover:bg-muted/60 md:min-h-10"
+          >
+            <span className="truncate">{c.name}</span>
+            <span className="shrink-0 text-negative">
+              over by <Money cents={-c.available} currency={currency} />
+            </span>
+            <span className="ml-auto text-[13px]">Cover</span>
+          </Link>
+        ))}
+      {budget && over.length > 3 && (
+        <Link
+          to="/budget/$month"
+          params={{ month: budget.month }}
+          search={{ over: true }}
+          className="inline-flex min-h-11 items-center text-muted-foreground hover:text-foreground md:min-h-9"
+        >
+          {over.length - 3} more over plan
+        </Link>
+      )}
     </section>
   )
 }
