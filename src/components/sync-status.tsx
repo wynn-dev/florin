@@ -13,7 +13,7 @@ import { cn } from "@/lib/utils"
 import {
   firstSentence,
   ibkrRecovery,
-  snaptradeRecovery,
+  snaptradeProblem,
 } from "@/components/connections/recovery"
 import type { Provider } from "@/components/connections/recovery"
 import { Button } from "@/components/ui/button"
@@ -189,16 +189,16 @@ export function useConnections() {
     for (const account of snaptrade.data.accounts) {
       const error =
         account.lastError ?? (anyAccountError ? null : snaptrade.data.lastError)
-      const recovery = error ? snaptradeRecovery(error) : null
+      const said = error ? snaptradeProblem(error) : null
       connections.push({
         key: `snaptrade-${account.id}`,
         name: account.name,
         lastSyncAt: account.lastSyncAt ?? snaptrade.data.lastSyncAt,
         syncing: snaptrade.data.running,
-        problem: error ? `Sync failed: ${firstSentence(error)}` : null,
+        problem: said?.problem ?? null,
         tone: error ? "negative" : "ok",
         action: "sync",
-        fix: recovery?.kind === "settings" ? recovery : null,
+        fix: said?.fix ?? null,
         wait: null,
         run: () => api("/connections/snaptrade/sync", { method: "POST" }),
       })

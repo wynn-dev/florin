@@ -2,6 +2,7 @@ import { describe, expect, test } from "vitest"
 import {
   firstSentence,
   ibkrRecovery,
+  snaptradeProblem,
   snaptradeRecovery,
 } from "@/components/connections/recovery"
 import { flexError } from "@/server/ibkr/errors"
@@ -49,13 +50,19 @@ describe("snaptradeRecovery", () => {
     ).toEqual({ kind: "settings", label: "Update keys", provider: "snaptrade" })
   })
 
-  test("a broken brokerage link asks to reconnect it", () => {
-    for (const error of [
-      `SnapTrade's link to Schwab is broken, so Individual isn't up to date. ${RELINK}`,
-      `SnapTrade no longer has the brokerage account behind Margin. ${RELINK}`,
-      `SnapTrade no longer has the linked account. ${RELINK}`,
-    ])
-      expect(snaptradeRecovery(error).label).toBe("Reconnect")
+  const lost = [
+    `SnapTrade's link to Schwab is broken, so Individual isn't up to date. ${RELINK}`,
+    `SnapTrade no longer has the brokerage account behind Margin. ${RELINK}`,
+    `SnapTrade no longer has the linked account. ${RELINK}`,
+  ]
+
+  test("a connection lost in SnapTrade is reconnected there, not retried", () => {
+    for (const error of lost)
+      expect(snaptradeRecovery(error)).toEqual({
+        kind: "elsewhere",
+        label: "Reconnect in SnapTrade",
+        provider: "snaptrade",
+      })
   })
 
   test("anything else is worth another try", () => {
@@ -65,6 +72,32 @@ describe("snaptradeRecovery", () => {
         "SnapTrade has no such account for these keys. Pick one from the list."
       ).label
     ).toBe("Retry")
+  })
+})
+
+describe("snaptradeProblem", () => {
+  test("a lost connection says so and offers its steps, not a retry", () => {
+    expect(
+      snaptradeProblem(`SnapTrade no longer has the linked account. ${RELINK}`)
+    ).toEqual({
+      problem: "Connection lost. Reconnect in SnapTrade",
+      fix: { label: "Details", provider: "snaptrade" },
+    })
+  })
+
+  test("a failed sync leaves the row's Retry (no fix)", () => {
+    expect(
+      snaptradeProblem("SnapTrade didn't answer. Try again later.")
+    ).toEqual({ problem: "Sync failed: SnapTrade didn't answer", fix: null })
+  })
+
+  test("refused keys go to the keys", () => {
+    expect(
+      snaptradeProblem("SnapTrade doesn't accept these keys. Copy them again.")
+    ).toEqual({
+      problem: "Sync failed: SnapTrade doesn't accept these keys",
+      fix: { kind: "settings", label: "Update keys", provider: "snaptrade" },
+    })
   })
 })
 

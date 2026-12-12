@@ -10,6 +10,11 @@ export type Recovery =
   | { kind: "retry"; label: "Retry" }
   /** Only the person can fix it, in the connection's settings. */
   | { kind: "settings"; label: string; provider: Provider }
+  /**
+   * Only the person can fix it, and not in florin: the connection was lost at
+   * the provider. Neither a retry nor florin's settings reconnect it.
+   */
+  | { kind: "elsewhere"; label: string; provider: Provider }
 
 const RETRY: Recovery = { kind: "retry", label: "Retry" }
 
@@ -36,14 +41,39 @@ export function snaptradeRecovery(error: string): Recovery {
   if (/accept these keys/i.test(error))
     return settings("snaptrade", "Update keys")
   // The brokerage's link is fixed in SnapTrade's own dashboard; florin syncs
-  // again by itself afterwards, so the settings show how.
+  // again by itself afterwards.
   if (/reconnect|no longer has|link to .* is broken/i.test(error))
-    return settings("snaptrade", "Reconnect")
+    return {
+      kind: "elsewhere",
+      label: "Reconnect in SnapTrade",
+      provider: "snaptrade",
+    }
   return RETRY
 }
 
+/**
+ * What the sync popover says about a SnapTrade account's error, and where its
+ * button goes: a fix in settings, the steps for a connection lost in
+ * SnapTrade, or nowhere (null), which leaves the row's Retry.
+ */
+export function snaptradeProblem(error: string): {
+  problem: string
+  fix: { label: string; provider: Provider } | null
+} {
+  const recovery = snaptradeRecovery(error)
+  if (recovery.kind === "elsewhere")
+    return {
+      problem: `Connection lost. ${recovery.label}`,
+      fix: { label: "Details", provider: recovery.provider },
+    }
+  return {
+    problem: `Sync failed: ${firstSentence(error)}`,
+    fix: recovery.kind === "settings" ? recovery : null,
+  }
+}
+
 /** The words before a connector's "how to fix it": its first sentence. */
-export function firstSentence(text: string): string {
+export function firstSentence(text: string, max = 90): string {
   const sentence = text.split(/(?<=[.!?])\s/)[0].replace(/\.$/, "")
-  return sentence.length > 90 ? `${sentence.slice(0, 89)}…` : sentence
+  return sentence.length > max ? `${sentence.slice(0, max - 1)}…` : sentence
 }

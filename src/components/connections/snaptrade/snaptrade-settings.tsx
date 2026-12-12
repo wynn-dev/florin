@@ -15,7 +15,10 @@ import {
 import type { SnapTradeDialogMode } from "./connect-snaptrade-dialog"
 import type { SnapTradeLinked, SnapTradeStatus } from "@/shared/snaptrade"
 import { formatDate } from "@/lib/format"
-import { snaptradeRecovery } from "@/components/connections/recovery"
+import {
+  firstSentence,
+  snaptradeRecovery,
+} from "@/components/connections/recovery"
 import { LinkedRow, RowMenu, Synced } from "@/components/connections/linked-row"
 import { Money } from "@/components/money"
 import { Aside, SettingsRow, SettingsSection } from "@/components/settings/row"
@@ -103,13 +106,28 @@ function Accounts({ status }: { status: SnapTradeStatus }) {
       ? status.lastError
       : null
 
-  /** The button that fixes `error`: new keys, or a sync once it's fixed. */
-  const fixFor = (error: string) =>
-    snaptradeRecovery(error).label === "Update keys" ? (
-      <Button variant="outline" size="sm" onClick={() => setDialog("keys")}>
-        Update keys
-      </Button>
-    ) : (
+  /**
+   * What went wrong and its step: new keys, a retry, or, for a connection
+   * lost in SnapTrade, where to reconnect it (no button: a retry can't).
+   */
+  const problemFor = (error: string) =>
+    snaptradeRecovery(error).kind === "elsewhere"
+      ? {
+          text: `${firstSentence(error, Infinity)}.`,
+          tone: "negative" as const,
+          next: "Reconnect it in SnapTrade’s dashboard, under Connections. florin syncs again on its own.",
+        }
+      : { text: error, tone: "negative" as const }
+  const fixFor = (error: string) => {
+    const recovery = snaptradeRecovery(error)
+    if (recovery.kind === "elsewhere") return undefined
+    if (recovery.kind === "settings")
+      return (
+        <Button variant="outline" size="sm" onClick={() => setDialog("keys")}>
+          {recovery.label}
+        </Button>
+      )
+    return (
       <Button
         variant="outline"
         size="sm"
@@ -120,6 +138,7 @@ function Accounts({ status }: { status: SnapTradeStatus }) {
         Retry
       </Button>
     )
+  }
 
   return (
     <SettingsSection
@@ -198,7 +217,7 @@ function Accounts({ status }: { status: SnapTradeStatus }) {
         <LinkedRow
           label="Last sync"
           title="Last sync failed"
-          problem={{ text: generalError, tone: "negative" }}
+          problem={problemFor(generalError)}
           fix={fixFor(generalError)}
         />
       )}
@@ -227,11 +246,7 @@ function Accounts({ status }: { status: SnapTradeStatus }) {
               <Money cents={account.value} currency={account.currency} />
             ) : undefined
           }
-          problem={
-            account.lastError
-              ? { text: account.lastError, tone: "negative" }
-              : null
-          }
+          problem={account.lastError ? problemFor(account.lastError) : null}
           fix={account.lastError ? fixFor(account.lastError) : undefined}
           menu={
             <DropdownMenuItem

@@ -44,7 +44,12 @@ export function LinkedRow({
   detail?: ReactNode
   /** An amount at the right (a brokerage account's value). */
   value?: ReactNode
-  problem?: { text: string; tone: Exclude<Tone, "ok"> } | null
+  problem?: {
+    text: string
+    tone: Exclude<Tone, "ok">
+    /** The step when it isn't a button here: what to do, and where. */
+    next?: string
+  } | null
   /** The one step that fixes `problem`. */
   fix?: ReactNode
   /** The ⋯ menu's items. */
@@ -77,6 +82,9 @@ export function LinkedRow({
           >
             {problem.text}
           </span>
+        )}
+        {problem?.next && (
+          <span className="text-[13px] text-pretty">{problem.next}</span>
         )}
       </div>
       {value && (
