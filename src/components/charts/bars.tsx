@@ -55,6 +55,7 @@ export function Bars<T extends Row>({
   highlight,
   divergingColors = ["var(--chart-1)", "var(--chart-2)"],
   labelLast = false,
+  showLegend = true,
   tooltipLabel,
   tooltipExtra,
   onBarClick,
@@ -78,6 +79,8 @@ export function Bars<T extends Row>({
   divergingColors?: [string, string]
   /** Writes each series' value on the last group's bars (the latest month). */
   labelLast?: boolean
+  /** Omit where the series are labelled directly in a readout. */
+  showLegend?: boolean
   tooltipLabel?: (value: string | number) => string
   tooltipExtra?: (row: T) => TooltipRow[]
   onBarClick?: (row: T) => void
@@ -113,7 +116,7 @@ export function Bars<T extends Row>({
   const categoryKey: string = category
   return (
     <div className={cn("flex flex-col gap-3", className)}>
-      <LegendRow series={variant === "diverging" ? [] : series} />
+      {showLegend && variant !== "diverging" && <LegendRow series={series} />}
       <ChartContainer
         config={chartConfig(series)}
         className={cn(
@@ -129,7 +132,7 @@ export function Bars<T extends Row>({
           data={data}
           layout={ranked ? "vertical" : "horizontal"}
           barGap={2}
-          barCategoryGap={ranked ? 9 : "20%"}
+          barCategoryGap={ranked ? 9 : "22%"}
           margin={{
             top: labelLast ? 20 : ranked ? 0 : 8,
             right: labelLast ? 16 : ranked ? 88 : 4,
@@ -162,6 +165,14 @@ export function Bars<T extends Row>({
               />
               <YAxis
                 {...yAxisProps}
+                tickCount={3}
+                fontSize={11}
+                allowDecimals={false}
+                ticks={
+                  data.every((row) => series.every((s) => !row[s.key]))
+                    ? [0]
+                    : undefined
+                }
                 domain={[
                   (min: number) => Math.min(0, min),
                   (max: number) => Math.max(0, max),
@@ -203,7 +214,7 @@ export function Bars<T extends Row>({
               dataKey={key(s)}
               fill={seriesColor(series, i)}
               maxBarSize={ranked ? 14 : 24}
-              radius={ranked ? [0, 4, 4, 0] : [4, 4, 0, 0]}
+              radius={ranked ? [0, 2, 2, 0] : [2, 2, 0, 0]}
               isAnimationActive={false}
               onClick={
                 onBarClick && !selecting
@@ -214,11 +225,7 @@ export function Bars<T extends Row>({
               }
             >
               {data.map((row, index) => (
-                <Cell
-                  key={index}
-                  fill={fillFor(row, i)}
-                  fillOpacity={selecting && selectedIndex !== index ? 0.6 : 1}
-                />
+                <Cell key={index} fill={fillFor(row, i)} />
               ))}
               {ranked && (
                 <LabelList

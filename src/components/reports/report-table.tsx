@@ -214,7 +214,7 @@ function Section<T>({
           key={rowKey(row)}
           className={cn(
             onRowClick && "cursor-pointer",
-            selectedKey === rowKey(row) && "bg-chart-ink/8 font-medium"
+            selectedKey === rowKey(row) && "bg-foreground/5 font-medium"
           )}
           onClick={onRowClick && (() => onRowClick(row))}
         >
@@ -223,6 +223,7 @@ function Section<T>({
               key={c.id}
               className={cn(
                 "h-11 px-2 tabular-nums max-md:scroll-ml-36 md:h-10",
+                onRowClick && "py-1",
                 i === 0 &&
                   "max-w-96 [overflow-wrap:anywhere] whitespace-normal",
                 alignOf(c, all) === "right" && "text-right"
@@ -235,7 +236,7 @@ function Section<T>({
                   aria-current={
                     selectedKey === rowKey(row) ? "true" : undefined
                   }
-                  className="inline-flex min-h-7 max-w-full items-center text-left underline decoration-border underline-offset-4 hover:decoration-current"
+                  className="drill inline-flex min-h-7 max-w-full items-center text-left"
                   onClick={(event) => {
                     event.stopPropagation()
                     onRowClick(row)

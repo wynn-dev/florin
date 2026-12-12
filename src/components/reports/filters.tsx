@@ -54,7 +54,8 @@ export function ReportFilters({
         }}
       >
         <SelectTrigger
-          className="min-h-10 min-w-0 flex-1 sm:min-h-0 sm:flex-auto"
+          size="sm"
+          className="min-h-11 min-w-0 flex-1 border-transparent bg-transparent text-[13px] hover:bg-muted sm:min-h-0 sm:flex-auto dark:bg-transparent dark:hover:bg-muted"
           aria-label="Range"
         >
           <SelectValue />
@@ -112,8 +113,9 @@ function CustomRange({
     <Popover open={open} onOpenChange={onOpenChange}>
       <PopoverTrigger asChild>
         <Button
-          variant="outline"
-          className="order-last min-h-10 w-full font-normal tabular-nums sm:order-none sm:min-h-0 sm:w-auto"
+          variant="ghost"
+          size="sm"
+          className="order-last min-h-11 w-full font-normal tabular-nums sm:order-none sm:min-h-0 sm:w-auto"
         >
           {from && to
             ? `${formatDate(from)} – ${formatDate(to)}`
@@ -168,8 +170,9 @@ function AccountsFilter({
     <Popover>
       <PopoverTrigger asChild>
         <Button
-          variant="outline"
-          className="min-h-10 min-w-0 flex-1 font-normal sm:min-h-0 sm:max-w-52 sm:flex-auto"
+          variant="ghost"
+          size="sm"
+          className="min-h-11 min-w-0 flex-1 font-normal sm:min-h-0 sm:max-w-52 sm:flex-auto"
         >
           <span className="truncate">{label}</span>
           <ChevronDownIcon className="text-muted-foreground" />

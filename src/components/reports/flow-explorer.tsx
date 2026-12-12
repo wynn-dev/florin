@@ -14,7 +14,7 @@ import type {
 import { Bars } from "@/components/charts"
 import { SectionError } from "@/components/states"
 import { queries } from "@/lib/api"
-import { formatDate, formatMoney, formatPercent } from "@/lib/format"
+import { formatDate, formatMoney, formatPercent, today } from "@/lib/format"
 import { cn } from "@/lib/utils"
 
 type Flow = CashFlowMonth | IncomeExpenseMonth
@@ -100,6 +100,15 @@ export function FlowExplorer<T extends Flow>({
       className="drill inline-flex min-h-11 scroll-mb-28 items-center gap-1 font-medium md:min-h-10"
       aria-label={`${label} transactions, ${period.label}`}
     >
+      {scope !== "cash" && (
+        <span
+          aria-hidden
+          className={cn(
+            "mr-0.5 size-2 shrink-0",
+            scope === "income" ? "bg-chart-ink" : "bg-chart-muted"
+          )}
+        />
+      )}
       {label}
       <ArrowUpRightIcon className="size-3.5" />
     </Link>
@@ -140,7 +149,11 @@ export function FlowExplorer<T extends Flow>({
         }
       />
       <Explorer
-        label={period.label}
+        label={
+          !period.full && period.to === today()
+            ? `${period.label} (so far)`
+            : period.label
+        }
         index={index}
         length={months.length}
         select={(i) => onPoint(months[i].month)}
@@ -155,6 +168,7 @@ export function FlowExplorer<T extends Flow>({
             category="month"
             currency={currency}
             height={height}
+            showLegend={false}
             variant={cash ? "diverging" : "columns"}
             series={
               cash
@@ -211,7 +225,7 @@ export function FlowExplorer<T extends Flow>({
           )}
         >
           {before && (
-            <div className="[grid-column:1/-1] grid grid-cols-subgrid gap-x-2 text-right text-xs text-muted-foreground">
+            <div className="text-kicker [grid-column:1/-1] grid grid-cols-subgrid gap-x-2 text-right">
               <span />
               <span>Amount</span>
               <span>Change</span>

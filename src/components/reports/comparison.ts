@@ -10,9 +10,17 @@ import {
 type Period = Pick<ReportBase, "from" | "to">
 
 export function dates({ from, to }: Period) {
-  return from === to
-    ? formatDate(from)
-    : `${formatDate(from)} – ${formatDate(to)}`
+  if (from === to) return formatDate(from)
+  const start = formatDate(from)
+  const end = formatDate(to)
+  // Collapse a repeated month only for day-first dates with identical suffixes.
+  const firstDayNumber = start.match(/^(\d+) /)?.[1]
+  if (
+    firstDayNumber &&
+    start.slice(firstDayNumber.length) === end.replace(/^\d+/, "")
+  )
+    return `${firstDayNumber}–${end}`
+  return `${start} – ${end}`
 }
 
 /** Drill into only the days included by the report, never the rest of a month. */

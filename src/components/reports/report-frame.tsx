@@ -187,7 +187,7 @@ export function Explorer({
           length > 1 && "lg:border-t-0 lg:border-l lg:pt-0 lg:pl-6"
         )}
       >
-        <div className="flex items-center justify-between gap-1">
+        <div className="sticky top-0 z-10 flex items-center justify-between gap-1 bg-background lg:static">
           <h3 className="text-title" aria-live="polite">
             {label}
           </h3>
@@ -201,7 +201,7 @@ export function Explorer({
                     key={step}
                     size="icon"
                     variant="ghost"
-                    className="size-10 aria-disabled:opacity-30 md:size-8"
+                    className="size-11 aria-disabled:opacity-30 md:size-8"
                     aria-label={step < 0 ? "Previous period" : "Next period"}
                     aria-disabled={disabled}
                     onClick={() => {

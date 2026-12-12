@@ -79,8 +79,8 @@ export function PlotSelection<T extends Record<string, unknown>>({
           y={vertical ? dy - height / data.length / 2 : y}
           width={vertical ? width : width / data.length}
           height={vertical ? height / data.length : height}
-          fill="var(--chart-ink)"
-          fillOpacity={0.09}
+          fill="var(--foreground)"
+          fillOpacity={0.05}
         />
       )}
       <rect
