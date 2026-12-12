@@ -127,24 +127,6 @@ function available(
   )
 }
 
-// Only estimate when every currency is covered. Convert each annual total
-// once, then derive the monthly equivalent to avoid compounding rounding.
-function estimate(
-  totals: Subscriptions["totals"],
-  currency: string,
-  date: string
-): Subscriptions["converted"] {
-  if (totals.every((t) => t.currency === currency)) return null
-  let yearly = 0
-  for (const total of totals) {
-    const amount = convert(total.yearly, total.currency, currency, date)
-    if (amount === null) return null
-    yearly += amount
-  }
-  if (!Number.isSafeInteger(yearly)) return null
-  return { yearly, monthly: Math.round(yearly / 12), approximate: true }
-}
-
 export function getSubscriptions(): Subscriptions {
   const date = today()
   const rows = db().select().from(subscriptions).all()
@@ -170,8 +152,15 @@ export function getSubscriptions(): Subscriptions {
     today: date,
     subscriptions: items,
     currency,
-    converted: estimate(totals, currency, date),
-    totals,
+    totals: totals.map((total) => {
+      // Convert once per annual total before rounding the monthly equivalent.
+      const yearly = convert(total.yearly, total.currency, currency, date)
+      const converted =
+        yearly !== null && Number.isSafeInteger(yearly)
+          ? { yearly, monthly: Math.round(yearly / 12) }
+          : null
+      return { ...total, converted }
+    }),
     suggestions: available(db(), candidates, rows),
   }
 }
