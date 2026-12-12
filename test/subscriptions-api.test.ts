@@ -564,3 +564,62 @@ describe("a rule combining two tracked payees", () => {
     expect(result.filter((s) => s.source === "manual")).toHaveLength(1)
   })
 })
+
+describe("a first renewal moved before its early charge", () => {
+  useTempHome()
+
+  test("is paid by that charge", () => {
+    vi.setSystemTime(new Date("2026-01-10T12:00:00Z"))
+    const add = history()
+    add("Music", -999, ["2025-11-03", "2025-12-03", "2026-01-03"])
+    const music = track()
+    vi.setSystemTime(new Date("2026-02-01T12:00:00Z"))
+    expect(
+      data.updateSubscription("person", music.id, { anchor: "2026-02-04" })
+        .nextRenewal
+    ).toBe("2026-02-04")
+    vi.setSystemTime(new Date("2026-02-03T12:00:00Z"))
+    add("Music", -999, ["2026-02-03"])
+    for (const day of ["2026-02-03", "2026-02-04"]) {
+      vi.setSystemTime(new Date(`${day}T12:00:00Z`))
+      expect(data.getSubscriptions().subscriptions[0]).toMatchObject({
+        nextRenewal: "2026-03-04",
+        charges: [{ date: "2026-02-03" }, {}, {}],
+      })
+    }
+  })
+})
+
+describe("one rule run moving a payee's charges on and others onto it", () => {
+  useTempHome()
+
+  test("moves each review one step", () => {
+    vi.setSystemTime(new Date("2026-01-03T12:00:00Z"))
+    imported(
+      [
+        { payee: "Video AB", amount: -999 },
+        { payee: "Music", amount: -1599 },
+      ],
+      ["2025-11-03", "2025-12-03", "2026-01-03"]
+    )
+    const video = data
+      .getSubscriptions()
+      .suggestions.find((s) => s.name === "Video AB")!
+    const tracked = data.createSubscription("person", {
+      ...video,
+      suggestionKey: video.key,
+    })
+    data.saveRules("person", [
+      { pattern: "music", payee: "Streaming" },
+      { pattern: "video", payee: "Music" },
+    ])
+    data.applyRules("person", {})
+    const result = data.getSubscriptions()
+    expect(result.subscriptions).toMatchObject([
+      { id: tracked.id, source: "suggested", charges: tracked.charges },
+    ])
+    expect(result.suggestions.map((s) => [s.name, s.amount])).toEqual([
+      ["Streaming", 1599],
+    ])
+  })
+})

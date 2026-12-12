@@ -162,7 +162,6 @@ export function deletePayees(actor: Actor, ids: number[]): void {
     const before = nextRenewals(tx)
     for (const payee of doomed) {
       tx.delete(payees).where(eq(payees.id, payee.id)).run()
-      movePayeeReviews(tx, payee.id, null)
       logChange(tx, actor, {
         action: "delete",
         entity: "payee",
@@ -170,6 +169,7 @@ export function deletePayees(actor: Actor, ids: number[]): void {
         summary: `Deleted payee ${payee.name}`,
       })
     }
+    movePayeeReviews(tx, new Map(doomed.map((p) => [p.id, null])))
     keepNextRenewals(tx, before)
   })
 }
@@ -190,8 +190,8 @@ export function mergePayees(
         .where(eq(transactions.payeeId, id))
         .run()
       tx.delete(payees).where(eq(payees.id, id)).run()
-      movePayeeReviews(tx, id, intoId)
     }
+    movePayeeReviews(tx, new Map(merged.map((p) => [p.id, intoId])))
     keepNextRenewals(tx, before)
     logChange(tx, actor, {
       action: "update",

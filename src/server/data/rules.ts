@@ -810,14 +810,16 @@ export function applyRules(
       // merge, its subscription reviews follow them there, whether or not it
       // stays. Names resolve to payees just as the patch resolved them.
       const doomed = new Set(emptied.map((p) => p.id))
+      const moves = new Map<number, number | null>()
       for (const p of known) {
         const names = movingTo.get(p.id)
         if (!names || leaving.get(p.id) !== p.count) continue
         const into = new Set([...names].map((n) => payeeIdForName(n, tx)))
         const [only] = into
-        if (into.size === 1 && only !== p.id) movePayeeReviews(tx, p.id, only)
-        else if (doomed.has(p.id)) movePayeeReviews(tx, p.id, null)
+        if (into.size === 1 && only !== p.id) moves.set(p.id, only)
+        else if (doomed.has(p.id)) moves.set(p.id, null)
       }
+      movePayeeReviews(tx, moves)
       for (const p of emptied) {
         tx.delete(payees).where(eq(payees.id, p.id)).run()
         logChange(tx, actor, {
