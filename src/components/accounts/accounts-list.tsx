@@ -12,7 +12,7 @@ import { queries } from "@/lib/api"
 import { Money } from "@/components/money"
 import { formatDate } from "@/lib/format"
 import { Sparkline } from "@/components/charts"
-import { Page } from "@/components/page"
+import { Figure, Page } from "@/components/page"
 import {
   EmptyState,
   QueryState,
@@ -129,41 +129,69 @@ function Positions({
     <div className="@container flex w-full max-w-6xl flex-col gap-7">
       {open.length ? (
         <>
-          <div className="flex flex-wrap items-end justify-between gap-4">
-            <div className="space-y-1">
-              <p className="text-kicker">
-                {missing ? "Known balances" : "Net balance"} · {currency}
-              </p>
-              <p className="text-display wrap-anywhere">
-                {value === null ? (
-                  "—"
-                ) : (
-                  <Money
-                    cents={value}
-                    currency={currency}
-                    tabular={false}
-                    className="whitespace-normal"
-                  />
-                )}
-              </p>
-              {missing > 0 && (
-                <p className="text-sm text-warning">
+          <Figure
+            size="display"
+            label={`${missing ? "Known balances" : "Net balance"} · Open accounts · ${currency}`}
+            className="wrap-anywhere"
+            value={
+              value === null ? (
+                "—"
+              ) : (
+                <Money
+                  cents={value}
+                  currency={currency}
+                  tabular={false}
+                  className="whitespace-normal"
+                />
+              )
+            }
+            sub={
+              missing ? (
+                <span className="text-warning">
                   {missing} {missing === 1 ? "account" : "accounts"} excluded ·
                   missing exchange rates
-                </p>
-              )}
-            </div>
+                </span>
+              ) : undefined
+            }
+          />
+          <div
+            className={cn(
+              columns,
+              "-mb-3 flex flex-wrap justify-between border-b border-rule @2xl:grid"
+            )}
+          >
             <ToggleGroup
               type="single"
-              size="default"
               value={group}
               onValueChange={(next) => next && onGroupChange(next as Group)}
               aria-label="Group accounts by"
+              className="gap-4"
             >
-              <ToggleGroupItem value="type">Type</ToggleGroupItem>
-              <ToggleGroupItem value="budget">Budget</ToggleGroupItem>
-              <ToggleGroupItem value="currency">Currency</ToggleGroupItem>
+              {(
+                [
+                  ["type", "Type"],
+                  ["budget", "Budget"],
+                  ["currency", "Currency"],
+                ] as const
+              ).map(([key, label]) => (
+                <ToggleGroupItem
+                  key={key}
+                  value={key}
+                  className="h-11 rounded-none border-b-2 border-transparent px-0 text-muted-foreground hover:bg-transparent hover:text-foreground data-[state=on]:border-ink data-[state=on]:bg-transparent data-[state=on]:text-foreground"
+                >
+                  {label}
+                </ToggleGroupItem>
+              ))}
             </ToggleGroup>
+            <span className="text-kicker">
+              <span className="hidden @2xl:inline">Last </span>3 months
+            </span>
+            <span className="hidden text-right text-kicker @2xl:block">
+              Change
+            </span>
+            <span className="hidden text-right text-kicker @2xl:block">
+              Balance
+            </span>
           </div>
           {sections(open, group).map(({ title, accounts: rows }) => {
             if (!rows.length) return null
@@ -174,16 +202,8 @@ function Positions({
               : subtotal.value
             return (
               <section key={title}>
-                <div
-                  className={cn(columns, "border-b border-foreground/25 pb-2")}
-                >
+                <div className="flex flex-wrap items-baseline justify-between gap-x-3 border-b border-rule pb-2">
                   <h2 className="text-title">{title}</h2>
-                  <span className="hidden text-kicker @2xl:block">
-                    Last 3 months
-                  </span>
-                  <span className="hidden text-right text-kicker @2xl:block">
-                    Change
-                  </span>
                   <span className="text-right text-figure">
                     {!native && subtotal.missing > 0 && (
                       <span className="mr-1 font-sans text-xs font-normal text-muted-foreground">
@@ -222,7 +242,7 @@ function Positions({
 }
 
 const columns =
-  "grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 @2xl:grid-cols-[minmax(0,1fr)_7rem_8rem_10rem] @3xl:gap-x-6"
+  "grid grid-cols-[minmax(0,1fr)_4rem_minmax(6rem,auto)] items-center gap-x-2 @2xl:gap-x-3 @2xl:grid-cols-[minmax(0,1fr)_7rem_8rem_10rem] @3xl:gap-x-6"
 
 type RowsProps = { accounts: Account[]; currency: string; group: Group }
 function Rows({ accounts, currency, group }: RowsProps) {
@@ -258,46 +278,66 @@ function AccountRow({
   const last = points.at(-1)
   const change = last && movement(points[0], last)
   const valued = values.data?.at(-1)
+  const meta = [
+    group !== "type" && TYPE_LABELS[account.type],
+    group !== "budget" && !account.onBudget && "Tracking only",
+    valued && `Valued ${formatDate(valued.date)}`,
+    investment && values.data?.length === 0 && "No valuation",
+    history.isError && "History unavailable",
+  ]
+    .filter(Boolean)
+    .join(" · ")
+  const hasMeta = !!(meta || account.provider)
+  const period =
+    change && last
+      ? `${formatDate(points[0].date)} – ${formatDate(last.date)}`
+      : undefined
   return (
     <Link
       to="/accounts/$id"
       params={{ id: String(account.id) }}
       className={cn(
         columns,
-        "group min-h-14 border-b border-rule py-2 text-sm outline-none hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring",
+        "group min-h-12 border-b border-rule py-2 text-sm outline-none hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring",
+        (hasMeta || foreign) && "min-h-14",
         account.closed && "text-muted-foreground"
       )}
     >
-      <span className="flex min-w-0 flex-col gap-0.5">
-        <span className="truncate font-medium group-hover:underline">
-          {account.name}
-        </span>
-        <span className="text-[13px] text-muted-foreground">
-          {group === "budget" ? (
-            TYPE_LABELS[account.type]
-          ) : (
-            <>
-              {group === "currency" && <>{TYPE_LABELS[account.type]} · </>}
-              {account.onBudget ? "On budget" : "Tracking only"}
-            </>
-          )}
+      <span className="min-w-0 font-medium wrap-anywhere group-hover:underline @2xl:truncate">
+        {account.name}
+      </span>
+      {hasMeta && (
+        <span className="col-span-2 col-start-1 row-start-2 text-[13px] leading-4 text-muted-foreground @2xl:col-span-1">
+          {meta}
           {account.provider && (
             <>
-              {" "}
-              · <ConnectionState account={account} />
+              {meta && " · "}
+              <ConnectionState account={account} />
             </>
           )}
-          {valued && <> · Valued {formatDate(valued.date)}</>}
-          {investment && values.data?.length === 0 && <> · No valuation</>}
-          {history.isError && <> · History unavailable</>}
         </span>
+      )}
+      <span
+        className={cn("col-start-2 row-start-1", hasMeta && "@2xl:row-span-2")}
+        title={period}
+      >
+        {change && (
+          <Sparkline
+            values={points.map((p) => p.value)}
+            className="h-auto w-16 @2xl:w-28"
+          />
+        )}
       </span>
-      <span className="hidden @2xl:block">
-        {change && <Sparkline values={points.map((p) => p.value)} />}
-      </span>
-      <span className="hidden flex-col items-end text-right tabular-nums @2xl:flex">
-        {change && last ? (
+      <span
+        className={cn(
+          "hidden text-right tabular-nums @2xl:col-start-3 @2xl:row-start-1 @2xl:block",
+          hasMeta && "@2xl:row-span-2"
+        )}
+        title={period}
+      >
+        {change ? (
           <>
+            <span className="sr-only">Change {period} </span>
             <Money
               cents={change.change}
               currency={account.currency}
@@ -305,15 +345,17 @@ function AccountRow({
               symbol={foreign}
               className="text-inherit"
             />
-            <span className="text-xs text-muted-foreground">
-              {formatDate(points[0].date)} – {formatDate(last.date)}
-            </span>
           </>
         ) : (
           "—"
         )}
       </span>
-      <span className="flex flex-col items-end gap-0.5 tabular-nums">
+      <span
+        className={cn(
+          "col-start-3 row-start-1 flex flex-col items-end gap-0.5 tabular-nums @2xl:col-start-4",
+          hasMeta && "row-span-2"
+        )}
+      >
         <span className="font-medium">
           <Money cents={account.balance} currency={account.currency} />
         </span>
