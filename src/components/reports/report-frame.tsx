@@ -1,3 +1,5 @@
+import { Link } from "@tanstack/react-router"
+import type { entrySearch } from "./comparison"
 import { ChevronLeftIcon, ChevronRightIcon } from "lucide-react"
 import { useLayoutEffect, useRef } from "react"
 import type { ReactNode } from "react"
@@ -68,15 +70,18 @@ export function ReportFrame<T extends ReportBase>({
 
 // Only the latest navigation out of a report matters. Nothing is persisted;
 // a new visit (even to the identical URL) has a different history key.
-let returning: { key: string; href: string } | undefined
+let returning: { key: string; href: string; index: number } | undefined
+
+function sameLinks(root: HTMLDivElement, href: string) {
+  return Array.from(root.querySelectorAll("a")).filter((a) => a.href === href)
+}
 
 function ReportContent({ children }: { children: ReactNode }) {
   const content = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
     if (!returning || returning.key !== history.state?.__TSR_key) return
-    const target = Array.from(
-      content.current?.querySelectorAll("a") ?? []
-    ).find((a) => a.href === returning?.href)
+    if (!content.current) return
+    const target = sameLinks(content.current, returning.href)[returning.index]
     returning = undefined
     if (target && document.activeElement === document.body)
       target.focus({ preventScroll: true })
@@ -90,11 +95,35 @@ function ReportContent({ children }: { children: ReactNode }) {
           return
         const link = e.target instanceof Element ? e.target.closest("a") : null
         if (link && link.pathname !== location.pathname)
-          returning = { key: history.state?.__TSR_key, href: link.href }
+          returning = {
+            key: history.state?.__TSR_key,
+            href: link.href,
+            index: sameLinks(e.currentTarget, link.href).indexOf(link),
+          }
       }}
     >
       {children}
     </div>
+  )
+}
+
+/** Only for amounts the register can reproduce, never a balance or delta. */
+export function EntryAmount({
+  search,
+  children,
+}: {
+  search: ReturnType<typeof entrySearch>
+  children: ReactNode
+}) {
+  return (
+    <Link
+      to="/transactions"
+      search={search}
+      className="drill scroll-mb-28 scroll-ml-40"
+      onClick={(event) => event.stopPropagation()}
+    >
+      {children}
+    </Link>
   )
 }
 

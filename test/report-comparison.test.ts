@@ -29,6 +29,10 @@ describe("from report to evidence", () => {
       accountIds: [5],
       categoryIds: [8],
     })
+    expect(entrySearch("spending", period, [3, 5], [7, 10])).toMatchObject({
+      accountIds: [3, 5],
+      categoryIds: [7, 10],
+    })
     expect(entrySearch("cash", monthPeriod(range, "2024-02"), [3])).toEqual({
       scope: "cash",
       from: "2024-02-01",

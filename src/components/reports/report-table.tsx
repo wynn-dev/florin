@@ -111,7 +111,7 @@ export function ReportTable<T extends RowData>({
                       : undefined
                 }
                 className={cn(
-                  "h-9 px-0 text-xs font-medium text-muted-foreground",
+                  "text-kicker h-11 px-0 md:h-9",
                   right && "text-right"
                 )}
               >
@@ -157,7 +157,7 @@ export function ReportTable<T extends RowData>({
               <TableCell
                 key={c.id}
                 className={cn(
-                  "h-10 px-2 tabular-nums max-md:scroll-ml-36",
+                  "h-11 px-2 tabular-nums max-md:scroll-ml-36 md:h-10",
                   alignOf(c, rows) === "right" && "text-right"
                 )}
               >
@@ -222,7 +222,7 @@ function Section<T>({
             <TableCell
               key={c.id}
               className={cn(
-                "h-10 px-2 tabular-nums max-md:scroll-ml-36",
+                "h-11 px-2 tabular-nums max-md:scroll-ml-36 md:h-10",
                 i === 0 &&
                   "max-w-96 [overflow-wrap:anywhere] whitespace-normal",
                 alignOf(c, all) === "right" && "text-right"

@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query"
 import { Link } from "@tanstack/react-router"
 import { ArrowUpRightIcon } from "lucide-react"
 import { dates, entrySearch, monthPeriod, previousPeriod } from "./comparison"
-import { Explorer, Headline, useChartHeight } from "./report-frame"
+import { EntryAmount, Explorer, Headline, useChartHeight } from "./report-frame"
 import { ReportTable } from "./report-table"
 import type { ExplorerProps } from "./report-frame"
 import type { ReportColumn } from "./report-table"
@@ -73,15 +73,31 @@ export function FlowExplorer<T extends Flow>({
     "starting" in first && "ending" in last
       ? last.ending - first.starting - net
       : 0
+  const amount = (
+    scope: "cash" | "income" | "spending",
+    value: React.ReactNode,
+    range: Pick<ReportBase, "from" | "to"> = report
+  ) => (
+    <EntryAmount search={entrySearch(scope, range, query.accountIds)}>
+      {value}
+    </EntryAmount>
+  )
   const detail =
-    "starting" in first && "ending" in last
-      ? `${money(first.starting)} opening cash → ${money(last.ending)} closing cash${residual ? ` · ${money(residual, true)} outside flow` : ""}`
-      : `${money(income)} income · ${money(income - net)} net expenses${income > 0 ? ` · ${formatPercent(net / income, { digits: 1 })} savings rate` : ""}`
+    "starting" in first && "ending" in last ? (
+      `${money(first.starting)} opening cash → ${money(last.ending)} closing cash${residual ? ` · ${money(residual, true)} outside flow` : ""}`
+    ) : (
+      <>
+        {amount("income", `${money(income)} income`)} ·{" "}
+        {amount("spending", `${money(income - net)} net expenses`)}
+        {income > 0 &&
+          ` · ${formatPercent(net / income, { digits: 1 })} savings rate`}
+      </>
+    )
   const link = (scope: "spending" | "income" | "cash", label: string) => (
     <Link
       to="/transactions"
       search={entrySearch(scope, period, query.accountIds)}
-      className="inline-flex min-h-10 scroll-mb-28 items-center gap-1 font-medium underline decoration-border underline-offset-4 hover:decoration-current"
+      className="drill inline-flex min-h-11 scroll-mb-28 items-center gap-1 font-medium md:min-h-10"
       aria-label={`${label} transactions, ${period.label}`}
     >
       {label}
@@ -112,11 +128,15 @@ export function FlowExplorer<T extends Flow>({
     <>
       <Headline
         label={`${cash ? "Net cash flow" : "Income less expenses"} · ${dates(report)}`}
-        value={money(net, true)}
+        value={cash ? amount("cash", money(net, true)) : money(net, true)}
         detail={
-          report.dataFrom && report.from < report.dataFrom
-            ? `${detail} · Records start ${formatDate(report.dataFrom)}`
-            : detail
+          report.dataFrom && report.from < report.dataFrom ? (
+            <>
+              {detail} · Records start {formatDate(report.dataFrom)}
+            </>
+          ) : (
+            detail
+          )
         }
       />
       <Explorer
@@ -148,7 +168,7 @@ export function FlowExplorer<T extends Flow>({
                     {
                       key: "expenses",
                       label: "Net expenses",
-                      color: "var(--muted-foreground)",
+                      color: "var(--chart-muted)",
                     },
                   ]
             }
@@ -161,7 +181,9 @@ export function FlowExplorer<T extends Flow>({
       >
         <div className="flex flex-wrap items-center justify-between gap-x-2 text-sm">
           <span className="text-figure">
-            {money(row.net, true)}{" "}
+            {cash
+              ? amount("cash", money(row.net, true), period)
+              : money(row.net, true)}{" "}
             <span className="font-sans text-sm font-normal tracking-normal text-muted-foreground">
               net
             </span>
@@ -243,7 +265,23 @@ export function FlowExplorer<T extends Flow>({
             value: (m) => m.month,
             cell: (m) => monthPeriod(report, m.month).label,
           },
-          ...columns,
+          ...columns.map((column) => {
+            const scope =
+              cash && column.id === "net"
+                ? "cash"
+                : !cash && column.id === "income"
+                  ? "income"
+                  : !cash && column.id === "expenses"
+                    ? "spending"
+                    : undefined
+            if (!scope) return column
+            return {
+              ...column,
+              cell: (m: T) =>
+                amount(scope, column.cell?.(m), monthPeriod(report, m.month)),
+              total: () => amount(scope, column.total?.(months)),
+            }
+          }),
         ]}
         onRowClick={(m) => {
           onPoint(m.month)

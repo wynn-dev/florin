@@ -3,7 +3,7 @@ import { Link } from "@tanstack/react-router"
 import { ArrowLeftIcon, ArrowUpRightIcon, ChevronRightIcon } from "lucide-react"
 import { useEffect, useRef } from "react"
 import { dates, entrySearch, spendingComparison } from "./comparison"
-import { Headline, ReportFrame } from "./report-frame"
+import { EntryAmount, Headline, ReportFrame } from "./report-frame"
 import { ReportTable } from "./report-table"
 import type { ReportColumn } from "./report-table"
 import type { ReportQuery, SpendingReport as Report } from "@/shared/reports"
@@ -64,6 +64,31 @@ function Spending({
     : report.groups
         .filter((g) => previous || g.categories.some((c) => c.amount))
         .map((g) => ({ ...g, id: g.groupId }))
+  const entryAmount = (
+    value: string,
+    period: Pick<Report, "from" | "to">,
+    row?: Row
+  ) => {
+    const groupRow = row
+      ? selected
+        ? undefined
+        : report.groups.find((g) => g.groupId === row.id)
+      : selected
+    const categories = groupRow?.groupId
+      ? groupRow.categories.flatMap((c) =>
+          c.categoryId === null ? [] : [c.categoryId]
+        )
+      : row
+        ? row.id
+        : groupRow?.groupId
+    return (
+      <EntryAmount
+        search={entrySearch("spending", period, accountIds, categories)}
+      >
+        {value}
+      </EntryAmount>
+    )
+  }
   const total = selected?.amount ?? report.total
   const before = selected?.previous ?? report.previousTotal
   const biggest = [...rows].sort(
@@ -161,8 +186,8 @@ function Spending({
       id: "amount",
       header: `Net · ${currency}`,
       value: (r) => r.amount,
-      cell: (r) => cell(r.amount),
-      total: () => cell(total),
+      cell: (r) => entryAmount(cell(r.amount), report, r),
+      total: () => entryAmount(cell(total), report),
     },
   ]
   if (previous)
@@ -179,19 +204,8 @@ function Spending({
         header: "Before",
         value: (r) => r.previous,
         cell: (r) =>
-          r.previous && (selected || r.id === null) ? (
-            <Link
-              to="/transactions"
-              aria-label={`${r.name} entries, ${dates(previous)}, ${money(r.previous)}`}
-              className="scroll-mb-28 scroll-ml-40 underline decoration-border underline-offset-4 hover:decoration-current"
-              search={entrySearch("spending", previous, accountIds, r.id)}
-            >
-              {cell(r.previous)}
-            </Link>
-          ) : (
-            cell(r.previous)
-          ),
-        total: () => cell(before),
+          r.previous ? entryAmount(cell(r.previous), previous, r) : cell(0),
+        total: () => entryAmount(cell(before), previous),
       }
     )
   columns.push({
@@ -231,7 +245,7 @@ function Spending({
         <>
           <Headline
             label={`${selected?.name ?? "Net spending"} · ${dates(report)}`}
-            value={money(total)}
+            value={entryAmount(money(total), report)}
             detail={
               previous
                 ? `${money(total - before, true)} vs ${dates(previous)}`

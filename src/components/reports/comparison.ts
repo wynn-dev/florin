@@ -73,7 +73,7 @@ export function entrySearch(
   scope: "spending" | "income" | "cash",
   { from, to }: Period,
   accountIds?: number[],
-  categoryId?: number | null
+  categoryId?: number | number[] | null
 ) {
   return {
     scope,
@@ -84,6 +84,8 @@ export function entrySearch(
       ? { uncategorized: true as const }
       : categoryId === undefined
         ? {}
-        : { categoryIds: [categoryId] }),
+        : {
+            categoryIds: Array.isArray(categoryId) ? categoryId : [categoryId],
+          }),
   }
 }

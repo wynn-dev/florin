@@ -24,7 +24,7 @@ import {
 type Row = Record<string, unknown>
 
 /**
- * Money over time: one series as a crisp 2px line over a light wash (net worth,
+ * Money over time: one series as a crisp 2px line (net worth,
  * an account's balance, IBKR value), or several as plain lines for a
  * comparison (this month against last). A crosshair follows the pointer;
  * hover shows every series' value. Rows with a null value end that line, so
@@ -40,7 +40,7 @@ export function AreaTrend<T extends Row>({
   xTicks,
   baseline = "zero",
   curve = "monotone",
-  fill = series.length === 1,
+  fill = false,
   endLabel = false,
   tooltipLabel,
   tooltipExtra,
@@ -64,7 +64,7 @@ export function AreaTrend<T extends Row>({
   baseline?: "zero" | "auto"
   /** How lines join their points: smooth by default; "stepAfter" for a running total. */
   curve?: "monotone" | "linear" | "stepAfter"
-  /** The fill under the first series; on by default for one series. */
+  /** Optional fill under the first series. */
   fill?: boolean
   /** An 8px dot and the value at the first series' last point. */
   endLabel?: boolean
@@ -186,6 +186,7 @@ export function AreaTrend<T extends Row>({
                 type={curve}
                 stroke={seriesColor(series, i)}
                 strokeWidth={2}
+                strokeDasharray={i === 1 ? "5 4" : undefined}
                 strokeLinecap="round"
                 strokeLinejoin="round"
                 fill={i === 0 && fill ? seriesColor(series, 0) : "none"}
