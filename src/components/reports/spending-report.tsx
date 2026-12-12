@@ -1,271 +1,284 @@
-import { keepPreviousData, useQuery } from "@tanstack/react-query"
-import { useNavigate } from "@tanstack/react-router"
+import { useQuery } from "@tanstack/react-query"
+import { Link } from "@tanstack/react-router"
+import { ArrowLeftIcon, ArrowUpRightIcon, ChevronRightIcon } from "lucide-react"
+import { useEffect, useRef } from "react"
+import { dates, entrySearch, spendingComparison } from "./comparison"
 import { Headline, ReportFrame } from "./report-frame"
 import { ReportTable } from "./report-table"
 import type { ReportColumn } from "./report-table"
-import type {
-  ReportQuery,
-  SpendingGroup,
-  SpendingReport as Report,
-} from "@/shared/reports"
-import { Bars } from "@/components/charts"
-import { Money } from "@/components/money"
-import {
-  Breadcrumb,
-  BreadcrumbItem,
-  BreadcrumbLink,
-  BreadcrumbList,
-  BreadcrumbPage,
-  BreadcrumbSeparator,
-} from "@/components/ui/breadcrumb"
+import type { ReportQuery, SpendingReport as Report } from "@/shared/reports"
+import { EmptyState } from "@/components/states"
 import { queries } from "@/lib/api"
-import { formatMoney, formatPercent } from "@/lib/format"
+import {
+  firstDay,
+  formatDate,
+  formatMoney,
+  formatPercent,
+  lastDay,
+  monthOf,
+} from "@/lib/format"
 
-/** A bar and a table row: a group at the top, a category once drilled in. */
-type Row = {
-  key: string
-  /** The group's id at the top level (0 for uncategorised), the category's id inside a group. */
-  id: number | null
-  name: string
-  amount: number
-  previous: number
-  share: number
-  perMonth: number
-}
-
-/**
- * Spending by group, largest first; a click on a group shows its
- * categories, and a click on a category opens its transactions for the
- * range. `group` is the drilled-into group from the URL.
- */
 export function SpendingReport({
   query,
   currency,
   group,
-  onGroup,
 }: {
   query: ReportQuery
   currency: string
-  group: number | undefined
-  onGroup: (group: number | undefined) => void
+  group?: number
 }) {
-  const result = useQuery({
-    ...queries.spending(query),
-    placeholderData: keepPreviousData,
-  })
-  const navigate = useNavigate()
+  const result = useQuery(queries.spending(query))
   return (
     <ReportFrame query={result}>
-      {(report) => {
-        const drilled =
-          group === undefined
-            ? undefined
-            : report.groups.find((g) => (g.groupId ?? 0) === group)
-        const rows = drilled ? categoryRows(report, drilled) : groupRows(report)
-        const total = drilled ? drilled.amount : report.total
-        // Comparing with a period florin has no (or only part of the) data for misleads.
-        const comparable = report.dataFrom! <= report.previousFrom
-        const open = (row: Row) => {
-          if (!drilled) return onGroup(row.id ?? 0)
-          void navigate({
-            to: "/transactions",
-            search: (row.id === null
-              ? { uncategorized: true, from: report.from, to: report.to }
-              : {
-                  categoryIds: [row.id],
-                  from: report.from,
-                  to: report.to,
-                }) as never,
-          })
-        }
-        return (
-          <>
-            <Headline
-              label={drilled ? `Spent on ${drilled.name}` : "Spent"}
-              value={formatMoney(total, currency)}
-              detail={
-                <>
-                  {formatMoney(Math.round(total / report.months), currency)} a
-                  month on average
-                  {comparable &&
-                    ` · ${vsPrevious(
-                      total,
-                      drilled ? drilled.previous : report.previousTotal,
-                      currency
-                    )}`}
-                </>
-              }
-            />
-            <div className="flex flex-col gap-3">
-              <Breadcrumb>
-                <BreadcrumbList>
-                  {drilled ? (
-                    <>
-                      <BreadcrumbItem>
-                        <BreadcrumbLink asChild>
-                          <button
-                            type="button"
-                            onClick={() => onGroup(undefined)}
-                          >
-                            All groups
-                          </button>
-                        </BreadcrumbLink>
-                      </BreadcrumbItem>
-                      <BreadcrumbSeparator />
-                      <BreadcrumbItem>
-                        <BreadcrumbPage>{drilled.name}</BreadcrumbPage>
-                      </BreadcrumbItem>
-                    </>
-                  ) : (
-                    <BreadcrumbItem>
-                      <BreadcrumbPage>All groups</BreadcrumbPage>
-                    </BreadcrumbItem>
-                  )}
-                </BreadcrumbList>
-              </Breadcrumb>
-              <Bars
-                data={rows.filter((r) => r.amount > 0)}
-                category="name"
-                series={[{ key: "amount", label: "Spent" }]}
-                currency={currency}
-                variant="ranked"
-                tooltipLabel={(name) => String(name)}
-                tooltipExtra={(row) => [
-                  { label: "Share", value: share(row.share) },
-                  {
-                    label: "Per month",
-                    value: formatMoney(row.perMonth, currency),
-                  },
-                ]}
-                onBarClick={open}
-              />
-            </div>
-            <ReportTable
-              rows={rows}
-              rowKey={(r) => r.key}
-              defaultSort={{ id: "amount", desc: true }}
-              columns={columns(
-                currency,
-                drilled ? "Category" : "Group",
-                comparable
-              )}
-              onRowClick={open}
-              rowLabel={(r) =>
-                drilled
-                  ? `Transactions for ${r.name}`
-                  : `Categories in ${r.name}`
-              }
-            />
-          </>
-        )
-      }}
+      {(report) => (
+        <Spending
+          report={report}
+          currency={currency}
+          group={group}
+          accountIds={query.accountIds}
+        />
+      )}
     </ReportFrame>
   )
 }
 
-function groupRows(report: Report): Row[] {
-  return report.groups.map((g) => ({
-    key: `g${g.groupId ?? 0}`,
-    id: g.groupId ?? 0,
-    name: g.name,
-    amount: g.amount,
-    previous: g.previous,
-    share: report.total ? g.amount / report.total : 0,
-    perMonth: Math.round(g.amount / report.months),
-  }))
-}
+type Row = { id: number | null; name: string; amount: number; previous: number }
 
-function categoryRows(report: Report, group: SpendingGroup): Row[] {
-  return group.categories.map((c) => ({
-    key: `c${c.categoryId ?? 0}`,
-    id: c.categoryId,
-    name: c.name,
-    amount: c.amount,
-    previous: c.previous,
-    share: report.total ? c.amount / report.total : 0,
-    perMonth: Math.round(c.amount / report.months),
-  }))
-}
-
-function vsPrevious(now: number, before: number, currency: string): string {
-  if (!before) return "nothing in the period before"
-  const diff = now - before
-  if (!diff) return "the same as the period before"
-  return `${formatMoney(Math.abs(diff), currency)} ${diff > 0 ? "more" : "less"} than the period before`
-}
-
-function columns(
-  currency: string,
-  first: string,
-  comparable: boolean
-): ReportColumn<Row>[] {
-  const sum = (rows: Row[], pick: (r: Row) => number) =>
-    rows.reduce((s, r) => s + pick(r), 0)
-  const change: ReportColumn<Row>[] = [
+function Spending({
+  report,
+  currency,
+  group,
+  accountIds,
+}: {
+  report: Report
+  currency: string
+  group?: number
+  accountIds?: number[]
+}) {
+  const selected = report.groups.find((g) => (g.groupId ?? 0) === group)
+  const previous = spendingComparison(report)
+  const rows: Row[] = selected
+    ? selected.categories
+        .filter((c) => previous || c.amount)
+        .map((c) => ({ ...c, id: c.categoryId }))
+    : report.groups
+        .filter((g) => previous || g.categories.some((c) => c.amount))
+        .map((g) => ({ ...g, id: g.groupId }))
+  const total = selected?.amount ?? report.total
+  const before = selected?.previous ?? report.previousTotal
+  const biggest = [...rows].sort(
+    (a, b) => Math.abs(b.amount - b.previous) - Math.abs(a.amount - a.previous)
+  )[0]
+  const money = (n: number, signed = false) =>
+    formatMoney(n, currency, { signed })
+  const cell = (n: number, signed = false) =>
+    formatMoney(n, currency, { symbol: false, signed })
+  const average = (n: number) => cell(Math.round(n / report.months))
+  const share = (n: number) =>
+    report.total > 0 ? formatPercent(n / report.total, { digits: 1 }) : "—"
+  const partial =
+    report.from !== firstDay(monthOf(report.from)) ||
+    report.to !== lastDay(monthOf(report.to))
+  const covered = report.dataFrom && report.dataFrom <= report.from
+  const amounts = rows.flatMap((r) =>
+    previous ? [r.amount, r.previous] : [r.amount]
+  )
+  const min = Math.min(0, ...amounts)
+  const span = Math.max(0, ...amounts) - min || 1
+  const position = (n: number) => `${(100 * (n - min)) / span}%`
+  const root = useRef<HTMLDivElement>(null)
+  const lastGroup = useRef(group)
+  useEffect(() => {
+    if (lastGroup.current !== group) root.current?.focus()
+    lastGroup.current = group
+  }, [group])
+  const columns: ReportColumn<Row>[] = [
     {
-      id: "change",
-      header: `Vs period before · ${currency}`,
-      value: (r) => r.amount - r.previous,
-      cell: (r) =>
-        formatMoney(r.amount - r.previous, currency, {
-          signed: true,
-          symbol: false,
-        }),
-      total: (rows) =>
-        formatMoney(
-          sum(rows, (r) => r.amount - r.previous),
-          currency,
-          {
-            signed: true,
-            symbol: false,
-          }
-        ),
+      id: "name",
+      header: selected ? "Category" : "Group",
+      value: (r) => r.name,
+      cell: (r) => {
+        const content = (
+          <>
+            <span className="flex items-center justify-between gap-1 group-hover:underline">
+              {r.name}
+              {selected || r.id === null ? (
+                <ArrowUpRightIcon className="size-3.5 shrink-0" />
+              ) : (
+                <ChevronRightIcon className="size-3.5 shrink-0" />
+              )}
+            </span>
+            <span aria-hidden className="relative my-1 block h-2">
+              <span
+                className="absolute inset-y-0 bg-chart-ink"
+                style={{
+                  left: position(Math.min(0, r.amount)),
+                  width: `${(Math.abs(r.amount) * 100) / span}%`,
+                }}
+              />
+              {min < 0 && (
+                <span
+                  className="absolute -inset-y-0.5 w-px bg-muted-foreground"
+                  style={{ left: position(0) }}
+                />
+              )}
+              {previous && (
+                <span
+                  className="absolute -inset-y-0.5 w-0.5 -translate-x-1/2 bg-foreground"
+                  style={{ left: position(r.previous) }}
+                />
+              )}
+            </span>
+          </>
+        )
+        const className =
+          "group block w-full scroll-mb-28 min-w-[clamp(7.5rem,27vw,24rem)] py-1"
+        if (!selected && r.id !== null)
+          return (
+            <Link
+              className={className}
+              aria-label={`Categories in ${r.name}`}
+              to="/reports/$report"
+              params={{ report: "spending" }}
+              search={(prev) => ({ ...prev, group: r.id ?? 0 })}
+            >
+              {content}
+            </Link>
+          )
+        return (
+          <Link
+            className={className}
+            to="/transactions"
+            aria-label={`${r.name} entries, ${dates(report)}`}
+            search={entrySearch("spending", report, accountIds, r.id)}
+          >
+            {content}
+          </Link>
+        )
+      },
     },
-  ]
-  return [
-    { id: "name", header: first, value: (r) => r.name },
     {
       id: "amount",
-      header: `Spent · ${currency}`,
+      header: `Net · ${currency}`,
       value: (r) => r.amount,
-      cell: (r) => (
-        <Money cents={r.amount} currency={currency} symbol={false} />
-      ),
-      total: (rows) => (
-        <Money
-          cents={sum(rows, (r) => r.amount)}
-          currency={currency}
-          symbol={false}
-        />
-      ),
+      cell: (r) => cell(r.amount),
+      total: () => cell(total),
     },
-    {
-      id: "share",
-      header: "Of total",
-      value: (r) => r.share,
-      cell: (r) => share(r.share),
-      total: (rows) => formatPercent(sum(rows, (r) => r.share)),
-    },
-    {
+  ]
+  if (previous)
+    columns.push(
+      {
+        id: "change",
+        header: "Change",
+        value: (r) => r.amount - r.previous,
+        cell: (r) => cell(r.amount - r.previous, true),
+        total: () => cell(total - before, true),
+      },
+      {
+        id: "previous",
+        header: "Before",
+        value: (r) => r.previous,
+        cell: (r) =>
+          r.previous && (selected || r.id === null) ? (
+            <Link
+              to="/transactions"
+              aria-label={`${r.name} entries, ${dates(previous)}, ${money(r.previous)}`}
+              className="scroll-mb-28 scroll-ml-40 underline decoration-border underline-offset-4 hover:decoration-current"
+              search={entrySearch("spending", previous, accountIds, r.id)}
+            >
+              {cell(r.previous)}
+            </Link>
+          ) : (
+            cell(r.previous)
+          ),
+        total: () => cell(before),
+      }
+    )
+  columns.push({
+    id: "share",
+    header: "Of total",
+    value: (r) => (report.total > 0 ? r.amount / report.total : null),
+    cell: (r) => share(r.amount),
+    total: () => share(total),
+  })
+  if (covered)
+    columns.push({
       id: "perMonth",
       header: "Per month",
-      value: (r) => r.perMonth,
-      cell: (r) => (
-        <Money cents={r.perMonth} currency={currency} symbol={false} />
-      ),
-      total: (rows) => (
-        <Money
-          cents={sum(rows, (r) => r.perMonth)}
-          currency={currency}
-          symbol={false}
+      value: (r) => r.amount / report.months,
+      cell: (r) => average(r.amount),
+      total: () => average(total),
+    })
+  return (
+    <div ref={root} tabIndex={-1} className="min-w-0 space-y-5 outline-none">
+      {group !== undefined && (
+        <Link
+          className="inline-flex items-center gap-1 text-sm hover:underline"
+          to="/reports/$report"
+          params={{ report: "spending" }}
+          search={(prev) => ({ ...prev, group: undefined })}
+        >
+          <ArrowLeftIcon className="size-4" />
+          All groups
+        </Link>
+      )}
+      {!rows.length || (group !== undefined && !selected) ? (
+        <EmptyState
+          title="No net spending for this selection"
+          description="Transfers and opening balances aren't spending."
         />
-      ),
-    },
-    ...(comparable ? change : []),
-  ]
-}
-
-/** "16%", or "6.3%" under ten percent. */
-function share(ratio: number): string {
-  return formatPercent(ratio, { digits: ratio < 0.1 ? 1 : 0 })
+      ) : (
+        <>
+          <Headline
+            label={`${selected?.name ?? "Net spending"} · ${dates(report)}`}
+            value={money(total)}
+            detail={
+              previous
+                ? `${money(total - before, true)} vs ${dates(previous)}`
+                : !covered && report.dataFrom
+                  ? `Records start ${formatDate(report.dataFrom)}`
+                  : "No matching earlier period"
+            }
+          >
+            {previous && biggest && biggest.amount !== biggest.previous && (
+              <div className="text-sm">
+                <p className="text-kicker">Largest change</p>
+                <p className="text-figure [overflow-wrap:anywhere]">
+                  {biggest.name}{" "}
+                  <span className="tabular-nums">
+                    {money(biggest.amount - biggest.previous, true)}
+                  </span>
+                </p>
+              </div>
+            )}
+          </Headline>
+          <div className="space-y-2">
+            <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
+              <span className="inline-flex items-center gap-1.5">
+                <span className="h-2 w-4 bg-chart-ink" />
+                After refunds · no transfers
+              </span>
+              {previous && (
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="h-3 w-0.5 bg-foreground" />
+                  Before · {dates(previous)}
+                </span>
+              )}
+            </div>
+            <ReportTable
+              rows={rows}
+              rowKey={(r) => r.id ?? 0}
+              columns={columns}
+              defaultSort={{ id: "amount", desc: true }}
+            />
+            {partial && covered && (
+              <p className="text-xs text-muted-foreground">
+                Averages count partial months as one month.
+              </p>
+            )}
+          </div>
+        </>
+      )}
+    </div>
+  )
 }

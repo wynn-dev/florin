@@ -1,4 +1,4 @@
-import { useId } from "react"
+import { PlotSelection } from "./plot-selection"
 import { Area, AreaChart, CartesianGrid, XAxis, YAxis } from "recharts"
 import type { Series, TooltipRow, XFormat } from "./common"
 import { cn } from "@/lib/utils"
@@ -24,8 +24,7 @@ import {
 type Row = Record<string, unknown>
 
 /**
- * Money over time: one series as a crisp 2px line over a soft fill that fades
- * to nothing toward the baseline (net worth,
+ * Money over time: one series as a crisp 2px line over a light wash (net worth,
  * an account's balance, IBKR value), or several as plain lines for a
  * comparison (this month against last). A crosshair follows the pointer;
  * hover shows every series' value. Rows with a null value end that line, so
@@ -46,6 +45,8 @@ export function AreaTrend<T extends Row>({
   tooltipLabel,
   tooltipExtra,
   onPointClick,
+  selectedIndex,
+  selectionLabel,
   className,
 }: {
   data: T[]
@@ -63,7 +64,7 @@ export function AreaTrend<T extends Row>({
   baseline?: "zero" | "auto"
   /** How lines join their points: smooth by default; "stepAfter" for a running total. */
   curve?: "monotone" | "linear" | "stepAfter"
-  /** The fading fill under the first series; on by default for one series. */
+  /** The fill under the first series; on by default for one series. */
   fill?: boolean
   /** An 8px dot and the value at the first series' last point. */
   endLabel?: boolean
@@ -72,6 +73,9 @@ export function AreaTrend<T extends Row>({
   /** More tooltip lines for a row, e.g. assets and liabilities. */
   tooltipExtra?: (row: T) => TooltipRow[]
   onPointClick?: (row: T) => void
+  /** With onPointClick, keeps the selected point under a keyboard/touch cursor. */
+  selectedIndex?: number
+  selectionLabel?: string
   className?: string
 }) {
   const first = series[0].key
@@ -84,27 +88,38 @@ export function AreaTrend<T extends Row>({
       ? monthTicks(data.map((row) => row[x] as string))
       : undefined)
 
+  const constant = data[0]?.[first]
+  const flat =
+    baseline === "auto" &&
+    series.length === 1 &&
+    typeof constant === "number" &&
+    data.every((row) => row[first] === constant)
   const xKey: string = x
-  const gradient = `fill-${useId().replace(/[^a-zA-Z0-9-]/g, "")}`
+  const selecting = selectedIndex !== undefined && onPointClick !== undefined
   return (
     <div className={cn("flex flex-col gap-3", className)}>
       <LegendRow series={series} />
       <ChartContainer
         config={chartConfig(series)}
-        className={cn("aspect-auto w-full", onPointClick && "cursor-pointer")}
+        className={cn(
+          "aspect-auto w-full",
+          selecting
+            ? "[&_.recharts-surface]:pointer-events-none"
+            : onPointClick && "cursor-pointer"
+        )}
         style={{ height }}
       >
         <AreaChart
-          accessibilityLayer
+          accessibilityLayer={!selecting}
           data={data}
           margin={{
             top: endLabel ? 24 : 8,
-            right: endLabel ? 12 : 4,
+            right: endLabel || selecting ? 14 : 4,
             bottom: 0,
             left: 0,
           }}
           onClick={
-            onPointClick
+            onPointClick && !selecting
               ? (state) => {
                   // A click with no point under the pointer (no active index) does nothing.
                   const index = state.activeIndex
@@ -116,27 +131,13 @@ export function AreaTrend<T extends Row>({
               : undefined
           }
         >
-          <defs>
-            <linearGradient id={gradient} x1="0" y1="0" x2="0" y2="1">
-              <stop
-                offset="0%"
-                stopColor={seriesColor(series, 0)}
-                stopOpacity={0.22}
-              />
-              <stop
-                offset="100%"
-                stopColor={seriesColor(series, 0)}
-                stopOpacity={0}
-              />
-            </linearGradient>
-          </defs>
           <CartesianGrid {...gridProps} />
           <XAxis
             dataKey={xKey}
             {...axisProps}
             ticks={ticks}
-            interval={ticks ? 0 : "preserveStartEnd"}
-            minTickGap={ticks ? 0 : 24}
+            interval={xTicks ? 0 : "preserveStartEnd"}
+            minTickGap={ticks ? 10 : 24}
             height={xFormat === "month" ? 40 : 30}
             tick={xFormat === "month" ? <MonthTick /> : undefined}
             tickFormatter={
@@ -145,6 +146,7 @@ export function AreaTrend<T extends Row>({
           />
           <YAxis
             {...yAxisProps}
+            ticks={flat ? [constant] : undefined}
             domain={
               baseline === "zero"
                 ? [(min: number) => Math.min(0, min), "auto"]
@@ -152,26 +154,30 @@ export function AreaTrend<T extends Row>({
             }
             tickFormatter={moneyTick(currency)}
           />
-          <ChartTooltip
-            cursor={{
-              stroke: "var(--muted-foreground)",
-              strokeOpacity: 0.4,
-              strokeWidth: 1,
-            }}
-            content={({ active, payload, label }) => (
-              <TooltipPanel
-                active={active}
-                payload={payload}
-                label={label}
-                series={series}
-                currency={currency}
-                formatLabel={
-                  tooltipLabel ?? ((v) => defaultTooltipLabel(xFormat, v))
-                }
-                extra={tooltipExtra as ((row: Row) => TooltipRow[]) | undefined}
-              />
-            )}
-          />
+          {!selecting && (
+            <ChartTooltip
+              cursor={{
+                stroke: "var(--muted-foreground)",
+                strokeOpacity: 0.4,
+                strokeWidth: 1,
+              }}
+              content={({ active, payload, label }) => (
+                <TooltipPanel
+                  active={active}
+                  payload={payload}
+                  label={label}
+                  series={series}
+                  currency={currency}
+                  formatLabel={
+                    tooltipLabel ?? ((v) => defaultTooltipLabel(xFormat, v))
+                  }
+                  extra={
+                    tooltipExtra as ((row: Row) => TooltipRow[]) | undefined
+                  }
+                />
+              )}
+            />
+          )}
           {series
             .map((s, i) => (
               <Area
@@ -182,16 +188,17 @@ export function AreaTrend<T extends Row>({
                 strokeWidth={2}
                 strokeLinecap="round"
                 strokeLinejoin="round"
-                fill={i === 0 && fill ? `url(#${gradient})` : "none"}
-                fillOpacity={1}
+                fill={i === 0 && fill ? seriesColor(series, 0) : "none"}
+                fillOpacity={0.06}
                 baseValue={baseline === "auto" ? "dataMin" : undefined}
                 connectNulls={false}
                 isAnimationActive={false}
                 activeDot={{ ...dotRing, fill: seriesColor(series, i) }}
                 dot={
-                  i === 0 && endLabel
+                  (i === 0 && endLabel) || selecting
                     ? (props: { cx?: number; cy?: number; index?: number }) =>
-                        props.index === lastIndex &&
+                        props.index ===
+                          (selecting ? selectedIndex : lastIndex) &&
                         props.cx !== undefined &&
                         props.cy !== undefined ? (
                           <g key="end">
@@ -199,19 +206,22 @@ export function AreaTrend<T extends Row>({
                               cx={props.cx}
                               cy={props.cy}
                               {...dotRing}
-                              fill={seriesColor(series, 0)}
+                              fill={seriesColor(series, i)}
+                              r={selecting ? 5 : 4}
                             />
-                            <text
-                              x={props.cx}
-                              y={props.cy - 12}
-                              textAnchor={props.cx > 80 ? "end" : "start"}
-                              className="fill-foreground text-xs font-medium tabular-nums"
-                            >
-                              {formatMoney(
-                                data[lastIndex][first] as number,
-                                currency
-                              )}
-                            </text>
+                            {!selecting && (
+                              <text
+                                x={props.cx}
+                                y={props.cy - 12}
+                                textAnchor={props.cx > 80 ? "end" : "start"}
+                                className="fill-foreground text-xs font-medium tabular-nums"
+                              >
+                                {formatMoney(
+                                  data[lastIndex][first] as number,
+                                  currency
+                                )}
+                              </text>
+                            )}
                           </g>
                         ) : (
                           <g key={props.index} />
@@ -222,6 +232,20 @@ export function AreaTrend<T extends Row>({
             ))
             // The first series draws last, on top of the comparison lines.
             .reverse()}
+          {selecting && (
+            <PlotSelection
+              data={data}
+              index={selectedIndex}
+              mode="line"
+              label={selectionLabel}
+              category={x}
+              series={series}
+              currency={currency}
+              format={xFormat}
+              tooltipLabel={tooltipLabel}
+              onSelect={onPointClick}
+            />
+          )}
         </AreaChart>
       </ChartContainer>
     </div>

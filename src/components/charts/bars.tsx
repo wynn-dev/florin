@@ -1,3 +1,4 @@
+import { PlotSelection } from "./plot-selection"
 import {
   Bar,
   BarChart,
@@ -57,6 +58,8 @@ export function Bars<T extends Row>({
   tooltipLabel,
   tooltipExtra,
   onBarClick,
+  selectedIndex,
+  selectionLabel,
   className,
 }: {
   data: T[]
@@ -78,8 +81,12 @@ export function Bars<T extends Row>({
   tooltipLabel?: (value: string | number) => string
   tooltipExtra?: (row: T) => TooltipRow[]
   onBarClick?: (row: T) => void
+  /** With onBarClick, selects a whole band, including small and zero bars. */
+  selectedIndex?: number
+  selectionLabel?: string
   className?: string
 }) {
+  const selecting = selectedIndex !== undefined && onBarClick !== undefined
   const ranked = variant === "ranked"
   const format: XFormat =
     categoryFormat ??
@@ -111,12 +118,14 @@ export function Bars<T extends Row>({
         config={chartConfig(series)}
         className={cn(
           "aspect-auto w-full",
-          onBarClick && "[&_.recharts-bar-rectangle]:cursor-pointer"
+          selecting
+            ? "[&_.recharts-surface]:pointer-events-none"
+            : onBarClick && "[&_.recharts-bar-rectangle]:cursor-pointer"
         )}
         style={{ height: plotHeight }}
       >
         <BarChart
-          accessibilityLayer
+          accessibilityLayer={!selecting}
           data={data}
           layout={ranked ? "vertical" : "horizontal"}
           barGap={2}
@@ -151,7 +160,14 @@ export function Bars<T extends Row>({
                 tick={format === "month" ? <MonthTick /> : undefined}
                 tickFormatter={format === "month" ? undefined : categoryTick}
               />
-              <YAxis {...yAxisProps} tickFormatter={moneyTick(currency)} />
+              <YAxis
+                {...yAxisProps}
+                domain={[
+                  (min: number) => Math.min(0, min),
+                  (max: number) => Math.max(0, max),
+                ]}
+                tickFormatter={moneyTick(currency)}
+              />
             </>
           )}
           {variant === "diverging" && (
@@ -161,22 +177,26 @@ export function Bars<T extends Row>({
               strokeOpacity={0.5}
             />
           )}
-          <ChartTooltip
-            cursor={{ fill: "var(--muted)", fillOpacity: 0.6 }}
-            content={({ active, payload, label }) => (
-              <TooltipPanel
-                active={active}
-                payload={payload}
-                label={label}
-                series={series}
-                currency={currency}
-                formatLabel={
-                  tooltipLabel ?? ((v) => defaultTooltipLabel(format, v))
-                }
-                extra={tooltipExtra as ((row: Row) => TooltipRow[]) | undefined}
-              />
-            )}
-          />
+          {!selecting && (
+            <ChartTooltip
+              cursor={{ fill: "var(--muted)", fillOpacity: 0.6 }}
+              content={({ active, payload, label }) => (
+                <TooltipPanel
+                  active={active}
+                  payload={payload}
+                  label={label}
+                  series={series}
+                  currency={currency}
+                  formatLabel={
+                    tooltipLabel ?? ((v) => defaultTooltipLabel(format, v))
+                  }
+                  extra={
+                    tooltipExtra as ((row: Row) => TooltipRow[]) | undefined
+                  }
+                />
+              )}
+            />
+          )}
           {series.map((s, i) => (
             <Bar
               key={s.key}
@@ -186,7 +206,7 @@ export function Bars<T extends Row>({
               radius={ranked ? [0, 4, 4, 0] : [4, 4, 0, 0]}
               isAnimationActive={false}
               onClick={
-                onBarClick
+                onBarClick && !selecting
                   ? (entry: { payload?: T }) => {
                       if (entry.payload) onBarClick(entry.payload)
                     }
@@ -194,7 +214,11 @@ export function Bars<T extends Row>({
               }
             >
               {data.map((row, index) => (
-                <Cell key={index} fill={fillFor(row, i)} />
+                <Cell
+                  key={index}
+                  fill={fillFor(row, i)}
+                  fillOpacity={selecting && selectedIndex !== index ? 0.6 : 1}
+                />
               ))}
               {ranked && (
                 <LabelList
@@ -231,6 +255,20 @@ export function Bars<T extends Row>({
               )}
             </Bar>
           ))}
+          {selecting && (
+            <PlotSelection
+              data={data}
+              index={selectedIndex}
+              mode={ranked ? "ranked" : "columns"}
+              label={selectionLabel}
+              category={category}
+              series={series}
+              currency={currency}
+              format={format}
+              tooltipLabel={tooltipLabel}
+              onSelect={onBarClick}
+            />
+          )}
         </BarChart>
       </ChartContainer>
     </div>

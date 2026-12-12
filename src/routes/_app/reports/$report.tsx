@@ -12,10 +12,11 @@ import {
 } from "@/components/reports/search"
 import { SpendingReport } from "@/components/reports/spending-report"
 import { Page } from "@/components/page"
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
-import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
+import { Button } from "@/components/ui/button"
+import { EmptyState, SectionError, SkeletonChart } from "@/components/states"
 import type { ReportId, ReportSearch } from "@/components/reports/search"
 import { queries } from "@/lib/api"
+import { cn } from "@/lib/utils"
 
 export const Route = createFileRoute("/_app/reports/$report")({
   validateSearch: validateReportSearch,
@@ -25,117 +26,130 @@ export const Route = createFileRoute("/_app/reports/$report")({
   component: Reports,
 })
 
-/**
- * Four reports behind underline tabs (a scrolling toggle row on phones),
- * one filter row they share, kept in the URL so a view can be linked.
- */
 function Reports() {
   const report = Route.useParams().report as ReportId
   const search = Route.useSearch()
   const navigate = Route.useNavigate()
-  const currency = useQuery(queries.settings()).data?.currency
-  const accounts = useQuery(queries.accounts()).data
-  // The budget reports cover on-budget accounts only: an off-budget pick
-  // (made on Net worth) would filter them to nothing behind a picker that
-  // can't show it, so it is dropped from the URL.
-  const covered = (id: ReportId, ids: number[] | undefined) => {
-    const kept = ids?.filter(
-      (a) =>
-        id === "net-worth" ||
-        accounts?.find((account) => account.id === a)?.onBudget
-    )
-    return kept?.length ? kept : undefined
-  }
-  const accountIds = covered(report, search.accounts)
-  const query = reportQuery({ ...search, accounts: accountIds })
-  useEffect(() => {
-    if (accounts && accountIds?.length !== search.accounts?.length)
-      void navigate({
-        search: (prev) => ({ ...prev, accounts: accountIds }),
-        replace: true,
-      })
-  })
+  const settings = useQuery(queries.settings())
+  const accounts = useQuery(queries.accounts())
+  const currency = settings.data?.currency
+  const offered = accounts.data?.filter(
+    (a) =>
+      report === "net-worth" ||
+      (a.onBudget &&
+        (report !== "cash-flow" ||
+          ["checking", "savings", "cash"].includes(a.type)))
+  )
+  const ignored = search.accounts?.filter(
+    (id) => !offered?.some((a) => a.id === id)
+  )
   const update = (next: Partial<ReportSearch>) =>
     void navigate({
-      search: (prev) => validateReportSearch({ ...prev, ...next }),
+      search: (prev) =>
+        validateReportSearch({ ...prev, point: undefined, ...next }),
       replace: true,
+      resetScroll: false,
     })
-  // The drill-down belongs to Spending; other tabs keep the range and the
-  // accounts they cover.
-  const tabSearch = (id: ReportId) => (prev: ReportSearch) => ({
-    ...prev,
-    accounts: covered(id, prev.accounts),
-    group: undefined,
-  })
-  // On a phone the tabs scroll sideways; keep the open one in view.
-  const strip = useRef<HTMLDivElement>(null)
+  const query = reportQuery(search)
+  const explorer = {
+    query,
+    point: search.point,
+    onPoint: (point: string) => update({ point }),
+  }
+  const strip = useRef<HTMLElement>(null)
   useEffect(() => {
-    strip.current
-      ?.querySelector("[data-state=on]")
-      ?.scrollIntoView({ block: "nearest", inline: "nearest" })
+    const nav = strip.current
+    const active = nav?.querySelector<HTMLElement>("[aria-current=page]")
+    if (nav && active)
+      nav.scrollLeft =
+        active.offsetLeft + (active.offsetWidth - nav.clientWidth) / 2
   }, [report])
 
   return (
     <Page title="Reports">
-      <Tabs value={report} className="hidden md:flex">
-        <TabsList variant="line" className="gap-4">
-          {REPORTS.map((r) => (
-            <TabsTrigger key={r.id} value={r.id} asChild className="px-0">
-              <Link
-                to="/reports/$report"
-                params={{ report: r.id }}
-                search={tabSearch(r.id)}
-              >
-                {r.label}
-              </Link>
-            </TabsTrigger>
-          ))}
-        </TabsList>
-      </Tabs>
-      <div ref={strip} className="-mx-4 overflow-x-auto px-4 md:hidden">
-        <ToggleGroup
-          type="single"
-          value={report}
-          variant="outline"
-          size="sm"
-          className="w-max"
+      <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-6 gap-y-3">
+        <nav
+          ref={strip}
+          aria-label="Reports"
+          className="relative flex w-full max-w-full [scrollbar-width:none] justify-between gap-2 overflow-x-auto text-sm whitespace-nowrap sm:w-auto sm:gap-5"
         >
           {REPORTS.map((r) => (
-            <ToggleGroupItem key={r.id} value={r.id} asChild>
-              <Link
-                to="/reports/$report"
-                params={{ report: r.id }}
-                search={tabSearch(r.id)}
-              >
-                {r.label}
-              </Link>
-            </ToggleGroupItem>
+            <Link
+              key={r.id}
+              to="/reports/$report"
+              params={{ report: r.id }}
+              search={
+                r.id === report
+                  ? search
+                  : { ...search, group: undefined, point: undefined }
+              }
+              aria-current={r.id === report ? "page" : undefined}
+              className={cn(
+                "inline-flex min-h-10 items-center border-b-2 outline-offset-[-2px]",
+                r.id === report
+                  ? "border-current font-medium"
+                  : "border-transparent text-muted-foreground hover:text-foreground"
+              )}
+            >
+              {r.id === "income-expenses" ? (
+                <>
+                  Income
+                  <span className="sr-only sm:not-sr-only">
+                    &nbsp;&amp; expenses
+                  </span>
+                </>
+              ) : (
+                r.label
+              )}
+            </Link>
           ))}
-        </ToggleGroup>
+        </nav>
+        <ReportFilters
+          search={search}
+          onChange={(next) => update({ ...next, group: undefined })}
+          accounts={offered ?? []}
+        />
       </div>
-      <ReportFilters
-        search={{ ...search, accounts: accountIds }}
-        onChange={update}
-        onBudgetOnly={report !== "net-worth"}
-      />
-      {currency &&
-        accounts &&
-        (report === "net-worth" ? (
-          <NetWorthReport query={query} currency={currency} />
-        ) : report === "spending" ? (
-          <SpendingReport
-            query={query}
-            currency={currency}
-            group={search.group}
-            onGroup={(group) =>
-              void navigate({ search: (prev) => ({ ...prev, group }) })
-            }
-          />
-        ) : report === "income-expenses" ? (
-          <IncomeExpensesReport query={query} currency={currency} />
-        ) : (
-          <CashFlowReport query={query} currency={currency} />
-        ))}
+      {(!accounts.data && accounts.isError) ||
+      (!currency && settings.isError) ? (
+        <SectionError
+          message="Couldn't load report settings."
+          onRetry={() => {
+            void accounts.refetch()
+            void settings.refetch()
+          }}
+        />
+      ) : !currency || !offered ? (
+        <SkeletonChart height={280} />
+      ) : ignored?.length ? (
+        <EmptyState
+          title="Some selected accounts aren't covered"
+          description={
+            report === "cash-flow"
+              ? "Cash flow covers on-budget checking, savings and cash accounts."
+              : "Choose accounts covered by this report."
+          }
+        >
+          <Button
+            variant="outline"
+            onClick={() => update({ accounts: undefined })}
+          >
+            Show all eligible accounts
+          </Button>
+        </EmptyState>
+      ) : report === "net-worth" ? (
+        <NetWorthReport {...explorer} currency={currency} />
+      ) : report === "spending" ? (
+        <SpendingReport
+          query={query}
+          currency={currency}
+          group={search.group}
+        />
+      ) : report === "income-expenses" ? (
+        <IncomeExpensesReport {...explorer} currency={currency} />
+      ) : (
+        <CashFlowReport {...explorer} currency={currency} />
+      )}
     </Page>
   )
 }
