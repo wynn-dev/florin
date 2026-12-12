@@ -9,6 +9,7 @@ import type { AddStep } from "./add-account"
 import type { Account } from "@/shared/types"
 import { cn } from "@/lib/utils"
 import { queries } from "@/lib/api"
+import { embedded } from "@/lib/platform"
 import { Money } from "@/components/money"
 import { formatDate } from "@/lib/format"
 import { Sparkline } from "@/components/charts"
@@ -79,14 +80,20 @@ export function AccountsList({
           all.length === 0 ? (
             <EmptyState
               title="No accounts yet"
-              description="Start with a balance, import a file or connect a bank or brokerage."
+              description={
+                embedded
+                  ? "Start with a balance, or connect accounts in standalone Florin."
+                  : "Start with a balance, import a file or connect a bank or brokerage."
+              }
             >
               <Button onClick={() => onAddChange("manual")}>
                 Add manually
               </Button>
-              <Button variant="outline" onClick={() => onAddChange("choose")}>
-                Connect
-              </Button>
+              {!embedded && (
+                <Button variant="outline" onClick={() => onAddChange("choose")}>
+                  Connect
+                </Button>
+              )}
             </EmptyState>
           ) : (
             <QueryState
@@ -312,7 +319,7 @@ function AccountRow({
           {account.provider && (
             <>
               {meta && " · "}
-              <ConnectionState account={account} />
+              {embedded ? "Connected" : <ConnectionState account={account} />}
             </>
           )}
         </span>

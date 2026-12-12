@@ -1,0 +1,203 @@
+import { expect, test } from "vitest"
+import { useTempHome } from "./setup"
+import { Route as transaction } from "@/routes/api/transactions/$id"
+import * as data from "@/server/data"
+import { closeDatabase, db, schema } from "@/server/db"
+import { applyRows } from "@/server/enablebanking/sync"
+
+useTempHome()
+
+const date = "2026-12-01"
+const bank = "bank-sync:Fixture"
+const account = (name: string, startingBalance = 0) =>
+  data.createAccount("person", { name, type: "checking", startingBalance }).id
+const history = (id: number) =>
+  data.transactionHistory(id).map((line) => line.text)
+
+test("a delayed save cannot edit a different transaction after deletion", async () => {
+  const accountId = account("Manual")
+  const original = data.createTransaction("person", {
+    accountId,
+    date,
+    amount: -100,
+    notes: "Initial",
+  })
+  data.updateTransaction("person", original.id, { notes: "Before removal" })
+  data.deleteTransactions("person", [original.id])
+  const replacement = data.createTransaction("person", {
+    accountId,
+    date,
+    amount: -200,
+    notes: "Independent",
+  })
+  const handlers = transaction.options.server!.handlers as Record<
+    string,
+    (ctx: { request: Request; params: { id: string } }) => Promise<Response>
+  >
+  const id = String(original.id)
+  const request = new Request(`http://127.0.0.1:17836/api/transactions/${id}`, {
+    method: "PATCH",
+    body: JSON.stringify({ notes: "Delayed save" }),
+  })
+  expect((await handlers.PATCH({ request, params: { id } })).status).toBe(404)
+  expect(replacement.id).toBeGreaterThan(original.id)
+  expect(() => data.getTransaction(original.id)).toThrow(data.NotFound)
+  expect(data.transactionHistory(original.id)).toEqual([])
+  expect(data.listTransactions({ transactionId: original.id }).total).toBe(0)
+  expect(data.getTransaction(replacement.id)).toEqual(replacement)
+  expect(history(replacement.id)).toEqual(["Added"])
+})
+
+test("unlogged legs and opening balances stay reserved across cascades and reopen", () => {
+  const accountId = account("Source")
+  const transferAccountId = account("Destination")
+  const transfer = data.createTransaction("person", {
+    accountId,
+    transferAccountId,
+    date,
+    amount: -300,
+  })
+  data.deleteTransaction("person", transfer.id)
+  closeDatabase()
+  const temporary = account("Opening", 400)
+  const [opening] = data.listTransactions({ accountId: temporary }).items
+  expect(opening.id).toBeGreaterThan(transfer.transferId!)
+  data.deleteAccount("person", temporary)
+  closeDatabase()
+  const row = { date, amount: -500, importedId: "er:fixture", payee: "Shop" }
+  data.importTransactions(bank, accountId, [row])
+  const [imported] = data.listTransactions({ accountId }).items
+  expect(imported.id).toBeGreaterThan(opening.id)
+  data.deleteTransaction("person", imported.id)
+  const [restored] = data.createTransactions("person", [
+    {
+      accountId,
+      date,
+      amount: row.amount,
+      importedId: row.importedId,
+      payeeId: imported.payeeId,
+      importedPayee: imported.importedPayee,
+    },
+  ])
+  expect(restored.id).toBeGreaterThan(imported.id)
+  expect(db().select().from(schema.deletedImports).all()).toEqual([])
+  expect(data.importTransactions(bank, accountId, [row]).added).toBe(0)
+  expect(data.getTransaction(restored.id).importedId).toBe(row.importedId)
+  expect(db().$client.prepare("pragma foreign_key_check").all()).toEqual([])
+})
+
+test("one insert can reserve several IDs even after the highest row is gone", () => {
+  const row = { accountId: account("Multiple"), date, amount: 100 }
+  const previous = data.createTransaction("person", row)
+  data.deleteTransaction("person", previous.id)
+  const [first, second] = db()
+    .insert(schema.transactions)
+    .values([row, row])
+    .returning({ id: schema.transactions.id })
+    .all()
+  expect(first.id).toBeGreaterThan(previous.id)
+  expect(second.id).toBeGreaterThan(first.id)
+})
+
+test("an account-only move out of FX balances the mirror, not a linked bank entry", () => {
+  const euro = account("Euro")
+  const dollars = (name: string) =>
+    data.createAccount("person", { name, type: "checking", currency: "USD" }).id
+  const source = dollars("Dollar source")
+  const destination = dollars("Dollar recipient")
+  const transfer = {
+    accountId: euro,
+    date,
+    amount: -10000,
+    transferAccountId: destination,
+    transferAmount: 11000,
+  }
+  const { id, transferId } = data.createTransaction("person", transfer)
+  data.updateTransaction("person", id, { accountId: source })
+  expect(data.getTransaction(transferId!).amount).toBe(10000)
+  expect(
+    [euro, source, destination].map(
+      (accountId) => data.getAccount(accountId).balance
+    )
+  ).toEqual([0, -10000, 10000])
+  expect(() =>
+    data.updateTransaction("person", id, { transferAmount: 11000 })
+  ).toThrow(data.InvalidInput)
+  expect(() =>
+    data.createTransaction("person", { ...transfer, accountId: source })
+  ).toThrow(data.InvalidInput)
+  data.patchTransactions("mcp:Test", [
+    { id, accountId: euro, transferAmount: 11500 },
+  ])
+  data.updateTransaction("person", id, { amount: -10100 })
+  expect(data.getTransaction(transferId!).amount).toBe(11500)
+  data.updateTransaction("person", id, {
+    transferAccountId: account("Euro two"),
+  })
+  expect(data.getTransaction(transferId!).amount).toBe(10100)
+
+  const [out, into] = data.createTransactions(bank, [
+    { accountId: euro, date, amount: -10000, importedId: "er:out" },
+    { accountId: destination, date, amount: 11000, importedId: "er:in" },
+  ])
+  data.linkTransfers("person", [[out.id, into.id]])
+  expect(() =>
+    data.updateTransaction("person", out.id, { accountId: source })
+  ).toThrow(data.InvalidInput)
+  expect(data.getTransaction(out.id).accountId).toBe(euro)
+  expect(data.getTransaction(into.id).amount).toBe(11000)
+})
+
+test("booking a changed pending amount mirrors generated legs only, never linked or FX legs", () => {
+  const accountId = account("Pending")
+  const destination = account("Receiver")
+  const foreign = data.createAccount("person", {
+    name: "Foreign",
+    type: "cash",
+    currency: "USD",
+  }).id
+  const holds = [1, 2, 3, 4].map((index) => ({
+    date,
+    amount: -1000 * index,
+    importedId: `pend:${index}`,
+    payee: `Shop ${index}`,
+    status: "pending" as const,
+    cancelled: false,
+  }))
+  applyRows(bank, accountId, holds, null)
+  const rows = data.listTransactions({ accountId }).items
+  const ids = holds.map(
+    (hold) => rows.find((row) => row.importedId === hold.importedId)!.id
+  )
+  const mirror = data.updateTransaction("person", ids[0], {
+    transferAccountId: destination,
+  })
+  const rebooked = data.updateTransaction("person", ids[1], {
+    transferAccountId: destination,
+  })
+  const fx = data.updateTransaction("person", ids[2], {
+    transferAccountId: foreign,
+    transferAmount: 3300,
+  })
+  const linked = data.createTransaction(bank, {
+    accountId: destination,
+    date,
+    amount: 4000,
+    importedId: "er:linked",
+  })
+  data.linkTransfers("person", [[ids[3], linked.id]])
+  const booked = holds.map((hold, index) => ({
+    ...hold,
+    amount: hold.amount - 50,
+    status: "cleared" as const,
+    importedId: index === 1 ? "er:new" : hold.importedId,
+  }))
+  expect(applyRows(bank, accountId, booked, null).updated).toBe(4)
+  expect(ids.map((id) => data.getTransaction(id).amount)).toEqual(
+    booked.map((row) => row.amount)
+  )
+  expect(data.getTransaction(fx.transferId!).amount).toBe(3300)
+  expect(data.getTransaction(linked.id).amount).toBe(4000)
+  expect(data.getTransaction(mirror.transferId!).amount).toBe(1050)
+  expect(data.getTransaction(rebooked.transferId!).amount).toBe(2050)
+})

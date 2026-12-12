@@ -1,0 +1,171 @@
+import { mkdtempSync } from "node:fs"
+import { join } from "node:path"
+import { DatabaseSync } from "node:sqlite"
+import { beforeEach, expect, test } from "vitest"
+import { z } from "zod"
+import { useTempHome } from "./setup"
+import initialSchema from "../drizzle/20261112125120_init/migration.sql?raw"
+import { databasePath } from "@/server/config"
+import * as data from "@/server/data"
+import { closeDatabase, db, openDatabase, schema } from "@/server/db"
+import { applyRows } from "@/server/enablebanking/sync"
+import { updateTransactions } from "@/server/mcp/tools/transactions"
+
+const home = useTempHome()
+
+beforeEach(() => {
+  closeDatabase()
+  process.env.FLORIN_HOME = mkdtempSync(join(home.dir, "ledger-"))
+})
+
+const date = "2026-12-01"
+const actor = "bank-sync:Fixture"
+
+function legacyLedger() {
+  const client = db().$client
+  client.exec(`
+    DROP TABLE transactions;
+    DELETE FROM __drizzle_migrations WHERE name = '20261212215638_transaction_identity';
+  `)
+  for (const statement of initialSchema.split("--> statement-breakpoint"))
+    if (statement.includes("`transactions`")) client.exec(statement)
+  closeDatabase()
+  return new DatabaseSync(databasePath())
+}
+
+test("only demonstrably current lines link to upgraded rows; the full audit survives", () => {
+  const old = legacyLedger()
+  old.exec(`
+    INSERT INTO accounts (name, type, currency, on_budget) VALUES
+      ('Current', 'checking', 'EUR', 1), ('Other', 'checking', 'EUR', 1);
+    INSERT INTO transactions (account_id, date, amount, imported_id, status, transfer_id) VALUES
+      (1, '${date}', -100, 'pend:matched', 'pending', NULL),
+      (1, '${date}', -200, NULL, 'cleared', 3), (2, '${date}', 200, NULL, 'cleared', 2),
+      (1, '${date}', -300, NULL, 'cleared', NULL);
+    INSERT INTO changes (batch, actor, action, entity, entity_id, summary) VALUES
+      (1, '${actor}', 'create', 'transaction', 1, 'Old hold'),
+      (1, '${actor}', 'create', 'transaction', 3, 'Old deposit'),
+      (3, 'person', 'update', 'transaction', 2, 'Old link'),
+      (3, 'person', 'update', 'transaction', 3, 'Old link'),
+      (5, 'person', 'update', 'transaction', 1, 'Old memo'),
+      (6, 'person', 'delete', 'account', 1, 'Cascade'),
+      (7, 'person', 'create', 'account', 1, 'New account with opening balance'),
+      (8, 'person', 'create', 'transaction', 2, 'Transfer'),
+      (9, 'person', 'create', 'transaction', 4, 'Deleted row'),
+      (10, 'person', 'delete', 'transaction', 4, 'Removed'),
+      (11, 'person', 'create', 'transaction', 4, 'Current row'),
+      (12, 'person', 'update', 'transaction', 4, 'Current memo');
+    UPDATE changes SET related_id = 3 WHERE id = 3;
+    UPDATE changes SET related_id = 2 WHERE id = 4;
+  `)
+  const audit = old.prepare("SELECT * FROM changes ORDER BY id").all()
+  const ledger = old.prepare("SELECT * FROM transactions ORDER BY id").all()
+  const balance = old
+    .prepare(
+      "SELECT sum(amount) AS balance FROM transactions WHERE account_id = 1"
+    )
+    .get()
+  old.close()
+
+  expect(data.getAccount(1)).toMatchObject(balance!)
+  expect(
+    db().$client.prepare("SELECT * FROM transactions ORDER BY id").all()
+  ).toMatchObject(ledger)
+  expect(
+    db().$client.prepare("SELECT * FROM changes ORDER BY id").all()
+  ).toEqual(audit)
+  expect(data.transactionHistory(1)).toEqual([])
+  expect(data.getActivityEntry(1)).toMatchObject({
+    transactions: 0,
+    lines: ["Old hold", "Old deposit"],
+  })
+  for (const change of [1, 3, 5, 9, 10])
+    expect(data.listTransactions({ change }).items).toEqual([])
+  expect(data.transactionHistory(4).map((line) => line.text)).toEqual([
+    "Current row",
+    "Current memo",
+  ])
+  expect(
+    data.listTransactions({ change: 11 }).items.map((item) => item.id)
+  ).toEqual([4])
+  expect(data.getTransaction(2)).toMatchObject({
+    transferId: 3,
+    transferKept: false,
+  })
+  expect(data.getTransaction(3).transferId).toBe(2)
+  expect(applyRows(actor, 1, [], null).removed).toBe(0)
+  expect(data.getTransaction(1)).toMatchObject({
+    importedId: "pend:matched",
+    status: "pending",
+  })
+  data.updateTransaction("person", 1, { notes: "After upgrade" })
+  closeDatabase()
+  expect(data.transactionHistory(1).map((line) => line.text)).toEqual([
+    "Memo edited",
+  ])
+  expect(
+    data.getActivityEntry(data.transactionHistory(1)[0].batch).transactions
+  ).toBe(1)
+  expect(db().$client.prepare("PRAGMA foreign_key_check").all()).toEqual([])
+  expect(db().$client.prepare("PRAGMA integrity_check").get()).toEqual({
+    integrity_check: "ok",
+  })
+})
+
+test("an empty ledger with deleted IDs, another writer, rollback and MCP keep exact safe IDs", () => {
+  const old = legacyLedger()
+  const gone = 2 ** 48 + 123
+  old.exec(`
+    INSERT INTO changes (batch, actor, action, entity, entity_id, summary)
+      VALUES (1, 'person', 'delete', 'transaction', ${gone}, 'Removed');
+  `)
+  const insert = old.prepare(
+    "INSERT INTO transactions(account_id, date, amount) VALUES (?, ?, ?)"
+  )
+  const accountId = data.createAccount("person", {
+    name: "Cash",
+    type: "cash",
+  }).id
+  const row = { accountId, date, amount: -100 }
+  const first = data.createTransaction("person", row)
+  expect(first.id).toBeGreaterThan(gone + 1)
+  data.deleteTransaction("person", first.id)
+  const other = insert.run(accountId, date, -200).lastInsertRowid
+  expect(other).toBe(first.id + 1)
+  old.close()
+  const update = (id: number) =>
+    updateTransactions.run(
+      z
+        .object(updateTransactions.input)
+        .parse({ updates: [{ id, notes: "MCP edit" }] }),
+      { actor: () => "mcp:Test" }
+    )
+  expect(() => update(first.id)).toThrow(data.NotFound)
+  expect(data.getTransaction(Number(other)).notes).toBe("")
+  update(Number(other))
+  expect(
+    data.listTransactions({ transactionId: Number(other) }).items
+  ).toMatchObject([{ id: other, notes: "MCP edit" }])
+  const second = openDatabase(databasePath())
+  try {
+    expect(() =>
+      data.createTransactions("person", [row, { ...row, amount: 0.1 }])
+    ).toThrow(data.InvalidInput)
+    const next = second
+      .insert(schema.transactions)
+      .values(row)
+      .returning()
+      .get()
+    expect(next.id).toBe(Number(other) + 1)
+    second.$client.exec(
+      `UPDATE sqlite_sequence SET seq = ${Number.MAX_SAFE_INTEGER - 1} WHERE name = 'transactions'`
+    )
+    const last = data.createTransaction("person", row)
+    expect(last.id).toBe(Number.MAX_SAFE_INTEGER)
+    update(last.id)
+    expect(() => data.createTransaction("person", row)).toThrow()
+    expect(data.getTransaction(last.id).notes).toBe("MCP edit")
+  } finally {
+    second.$client.close()
+  }
+})

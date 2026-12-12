@@ -10,7 +10,8 @@ import type {
   Subscription,
   SubscriptionPatch,
 } from "@/shared/subscriptions"
-import { useIsMobile } from "@/hooks/use-mobile"
+import { useEditorLayout, watchEditor } from "@/embedded/editor-layout"
+import { embedded } from "@/lib/platform"
 import { Money } from "@/components/money"
 import { Button } from "@/components/ui/button"
 import { Calendar } from "@/components/ui/calendar"
@@ -75,7 +76,7 @@ export function SubscriptionSheet({
   onStop: (s: Subscription) => void
   onRestore: (s: Subscription) => void
 }) {
-  const isMobile = useIsMobile()
+  const isMobile = useEditorLayout(open)
   // Keep showing the last one while the sheet animates closed.
   const [shown, setShown] = useState(subscription)
   if (subscription && subscription !== shown) setShown(subscription)
@@ -107,7 +108,11 @@ export function SubscriptionSheet({
   )
   if (isMobile)
     return (
-      <Drawer open={open} onOpenChange={onOpenChange}>
+      <Drawer
+        open={open}
+        repositionInputs={!embedded}
+        onOpenChange={onOpenChange}
+      >
         <DrawerContent className="max-h-[92svh]">
           <DrawerHeader className="pb-1 text-left">
             <DrawerTitle className="truncate">{title}</DrawerTitle>
@@ -226,7 +231,10 @@ function SubscriptionForm({
         void submit()
       }}
     >
-      <div className="flex min-h-0 flex-1 flex-col gap-8 overflow-y-auto px-4 pt-4 pb-6 md:px-6">
+      <div
+        ref={watchEditor}
+        className="flex min-h-0 flex-1 flex-col gap-8 overflow-y-auto px-4 pt-4 pb-6 md:px-6"
+      >
         <FieldGroup className="gap-5">
           <Field data-invalid={!!nameError}>
             <FieldLabel htmlFor="sub-name">Name</FieldLabel>

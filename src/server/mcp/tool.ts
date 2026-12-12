@@ -24,6 +24,7 @@ export type FlorinTool<TShape extends z.ZodRawShape = z.ZodRawShape> = {
   kind: "read" | "write" | "destructive"
   /** Setting the same thing twice has no further effect. */
   idempotent?: boolean
+  openWorld?: boolean
   run: (args: z.infer<z.ZodObject<TShape>>, ctx: ToolContext) => unknown
 }
 
@@ -39,7 +40,7 @@ export function annotations(tool: FlorinTool): ToolAnnotations {
     readOnlyHint: tool.kind === "read",
     destructiveHint: tool.kind === "destructive",
     idempotentHint: tool.kind === "read" || Boolean(tool.idempotent),
-    openWorldHint: false,
+    openWorldHint: tool.openWorld ?? false,
   }
 }
 

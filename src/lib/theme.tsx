@@ -1,8 +1,10 @@
 import { useEffect, useState } from "react"
+import { embedded } from "@/lib/platform"
 
 export type Theme = "light" | "dark" | "system"
 
 const KEY = "florin-theme"
+let frameTheme: Theme = "system"
 
 /** Runs before first paint (inlined in <head>) so the page never flashes the wrong theme. */
 export const themeScript = `(function(){try{var t=localStorage.getItem("${KEY}")||"system";var d=t==="dark"||(t==="system"&&matchMedia("(prefers-color-scheme: dark)").matches);document.documentElement.classList.toggle("dark",d)}catch(e){}})()`
@@ -21,7 +23,11 @@ export function useTheme(): [Theme, (theme: Theme) => void] {
   const [theme, setTheme] = useState<Theme>("system")
   useEffect(() => {
     const read = () =>
-      setTheme((localStorage.getItem(KEY) as Theme | null) ?? "system")
+      setTheme(
+        embedded
+          ? frameTheme
+          : ((localStorage.getItem(KEY) as Theme | null) ?? "system")
+      )
     read()
     window.addEventListener(CHANGE, read)
     return () => window.removeEventListener(CHANGE, read)
@@ -36,7 +42,8 @@ export function useTheme(): [Theme, (theme: Theme) => void] {
   return [
     theme,
     (next) => {
-      localStorage.setItem(KEY, next)
+      if (embedded) frameTheme = next
+      else localStorage.setItem(KEY, next)
       setTheme(next)
       apply(next)
       window.dispatchEvent(new Event(CHANGE))

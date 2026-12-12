@@ -37,6 +37,7 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip"
 import { openPalette } from "@/lib/commands"
+import { embedded } from "@/lib/platform"
 import { useTheme } from "@/lib/theme"
 import type { Theme } from "@/lib/theme"
 import { cn } from "@/lib/utils"
@@ -49,12 +50,14 @@ export function Masthead() {
   return (
     <header className="sticky top-0 z-30 hidden border-b border-rule bg-background/95 backdrop-blur-md md:block">
       <div className={cn(FRAME, "flex h-12 items-stretch gap-5 lg:gap-8")}>
-        <Link
-          to="/"
-          className="-mx-1 flex items-center self-center rounded-sm px-1 font-display text-[21px] leading-none font-semibold tracking-tight italic outline-none focus-visible:ring-2 focus-visible:ring-ring"
-        >
-          florin
-        </Link>
+        {!embedded && (
+          <Link
+            to="/"
+            className="-mx-1 flex items-center self-center rounded-sm px-1 font-display text-[21px] leading-none font-semibold tracking-tight italic outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            florin
+          </Link>
+        )}
         <nav aria-label="Main" className="flex items-stretch gap-4 lg:gap-6">
           {/* Subscriptions has room here; the phone's bar stays at five. */}
           {[
@@ -78,8 +81,8 @@ export function Masthead() {
           })}
         </nav>
         <div className="ml-auto flex items-center gap-1">
-          <FindField />
-          <SyncState />
+          {!embedded && <FindField />}
+          {!embedded && <SyncState />}
           <MoreMenu />
         </div>
       </div>

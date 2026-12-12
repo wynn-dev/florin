@@ -6,6 +6,7 @@ import { accountQueries, useDeleteAccount, useUpdateAccount } from "./queries"
 import { useAfterClose } from "@/hooks/use-after-close"
 import type { Account } from "@/shared/types"
 import { ConnectBankDialog } from "@/components/connections/enable-banking/connect-bank-dialog"
+import { embedded } from "@/lib/platform"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -83,26 +84,27 @@ export function AccountMenu({
             <DropdownMenuItem onSelect={after.later(() => setRenaming(true))}>
               Rename
             </DropdownMenuItem>
-            {(!investment || !account.provider) && (
+            {!embedded && (!investment || !account.provider) && (
               <DropdownMenuItem onSelect={after.later(onImport)}>
                 {investment ? "Import Schwab files" : "Import CSV"}
               </DropdownMenuItem>
             )}
-            {account.provider ? (
-              <DropdownMenuItem asChild>
-                <a
-                  href={`/settings?section=connections#${account.provider === "enablebanking" ? "enable-banking" : account.provider}`}
-                >
-                  Disconnect
-                </a>
-              </DropdownMenuItem>
-            ) : (
-              !investment && (
-                <DropdownMenuItem onSelect={() => setDialog("connect")}>
-                  Connect a bank
+            {!embedded &&
+              (account.provider ? (
+                <DropdownMenuItem asChild>
+                  <a
+                    href={`/settings?section=connections#${account.provider === "enablebanking" ? "enable-banking" : account.provider}`}
+                  >
+                    Disconnect
+                  </a>
                 </DropdownMenuItem>
-              )
-            )}
+              ) : (
+                !investment && (
+                  <DropdownMenuItem onSelect={() => setDialog("connect")}>
+                    Connect a bank
+                  </DropdownMenuItem>
+                )
+              ))}
             <DropdownMenuSeparator />
             <DropdownMenuItem onSelect={() => setClosed(!account.closed)}>
               {account.closed ? "Reopen account" : "Close account"}
@@ -125,11 +127,13 @@ export function AccountMenu({
           />
         </PopoverContent>
       </Popover>
-      <ConnectBankDialog
-        open={dialog === "connect"}
-        onOpenChange={(open) => !open && setDialog(null)}
-        accountId={account.id}
-      />
+      {!embedded && (
+        <ConnectBankDialog
+          open={dialog === "connect"}
+          onOpenChange={(open) => !open && setDialog(null)}
+          accountId={account.id}
+        />
+      )}
       <DeleteAccount
         account={account}
         open={dialog === "delete"}

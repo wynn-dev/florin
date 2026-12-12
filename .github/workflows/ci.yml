@@ -28,6 +28,7 @@ jobs:
           node .output/cli.mjs start & sleep 3
           curl -sf http://127.0.0.1:4699/api/session
           test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:4699/api/accounts)" = 401
+          node test/tern-packaged.mjs
 
   install:
     runs-on: ubuntu-latest

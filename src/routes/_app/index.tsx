@@ -12,6 +12,7 @@ import { QueryState, SkeletonChart } from "@/components/states"
 import { RenewalsEntry } from "@/components/subscriptions/renewals-entry"
 import { Button } from "@/components/ui/button"
 import { queries } from "@/lib/api"
+import { embedded } from "@/lib/platform"
 import { currentMonth, formatMonth } from "@/lib/format"
 
 export const Route = createFileRoute("/_app/")({
@@ -82,11 +83,13 @@ function Overview() {
                     Add account
                   </Link>
                 </Button>
-                <Button asChild variant="outline">
-                  <Link to="/accounts" search={{ add: "bank" }}>
-                    Connect a bank
-                  </Link>
-                </Button>
+                {!embedded && (
+                  <Button asChild variant="outline">
+                    <Link to="/accounts" search={{ add: "bank" }}>
+                      Connect a bank
+                    </Link>
+                  </Button>
+                )}
               </div>
               {renewals}
             </div>
@@ -141,7 +144,7 @@ function Overview() {
           )
         }
       </QueryState>
-      <ConnectBankDialog open={false} onOpenChange={() => {}} />
+      {!embedded && <ConnectBankDialog open={false} onOpenChange={() => {}} />}
     </Page>
   )
 }

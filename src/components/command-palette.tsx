@@ -1,13 +1,16 @@
 // ⌘K / Ctrl K, the sidebar's "Find or do…", or Search in a phone's header:
 // find an entry, go anywhere, or start an action. Also the app's other
 // global keys: "/" for the page's own search, and g then a letter to go.
-import { useEffect, useRef, useState } from "react"
-import { useQuery, useQueryClient } from "@tanstack/react-query"
+import { useEffect, useState } from "react"
+import { useQuery } from "@tanstack/react-query"
 import { useNavigate } from "@tanstack/react-router"
-import { toast } from "sonner"
 import { openAccounts } from "@/components/nav"
 import { MoveMoneyDialog } from "@/components/budget/move-money-dialog"
-import { useConnections } from "@/components/sync-status"
+import {
+  runnableSyncs,
+  useConnections,
+  useRunConnections,
+} from "@/components/sync-status"
 import { Money } from "@/components/money"
 import {
   Command,
@@ -20,35 +23,12 @@ import {
   CommandShortcut,
 } from "@/components/ui/command"
 import { queries } from "@/lib/api"
-import { hasCommand, onOpenPalette, runCommand } from "@/lib/commands"
+import { onOpenPalette, runCommand } from "@/lib/commands"
+import { usePageShortcuts } from "@/hooks/use-page-shortcuts"
 import type { CommandName } from "@/lib/commands"
 import { formatDate, formatMonth, today } from "@/lib/format"
 import { useTheme } from "@/lib/theme"
 import { cn } from "@/lib/utils"
-
-/** g then a letter: where it goes. */
-const GO_KEYS: Record<string, string> = {
-  h: "/",
-  t: "/transactions",
-  b: "/budget",
-  a: "/accounts",
-  r: "/reports",
-  y: "/activity",
-  s: "/settings",
-}
-
-/** Whether a key press belongs to a field or an open dialog, not the app. */
-function typingOrModal(e: KeyboardEvent): boolean {
-  const el = e.target
-  if (
-    el instanceof HTMLElement &&
-    (el.isContentEditable ||
-      ["INPUT", "TEXTAREA", "SELECT"].includes(el.tagName) ||
-      el.closest("[role=dialog],[role=menu],[role=listbox]"))
-  )
-    return true
-  return document.querySelector("[role=dialog][data-state=open]") !== null
-}
 
 /** "2026-11" and n months from it. */
 function addMonths(month: string, n: number): string {
@@ -71,7 +51,6 @@ export function CommandPalette() {
   const [moving, setMoving] = useState(false)
   const [search, setSearch] = useState("")
   const navigate = useNavigate()
-  const queryClient = useQueryClient()
   const [theme, setTheme] = useTheme()
   const allAccounts = useQuery(queries.accounts()).data
   const accounts = openAccounts(allAccounts)
@@ -86,33 +65,17 @@ export function CommandPalette() {
     []
   )
 
-  const chord = useRef(0)
+  usePageShortcuts()
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key.toLowerCase() === "k" && (e.metaKey || e.ctrlKey)) {
         e.preventDefault()
         setOpen((o) => !o)
-        return
       }
-      if (e.metaKey || e.ctrlKey || e.altKey || typingOrModal(e)) return
-      if (e.key === "/") {
-        e.preventDefault()
-        if (hasCommand("focus-search")) runCommand("focus-search")
-        else setOpen(true)
-        return
-      }
-      const key = e.key.toLowerCase()
-      if (Date.now() - chord.current < 1200 && key in GO_KEYS) {
-        e.preventDefault()
-        chord.current = 0
-        void navigate({ to: GO_KEYS[key] as "/" })
-        return
-      }
-      chord.current = key === "g" && !e.shiftKey ? Date.now() : 0
     }
     window.addEventListener("keydown", onKey)
     return () => window.removeEventListener("keydown", onKey)
-  }, [navigate])
+  }, [])
 
   const term = useDebounced(search.trim(), 150)
   const matches = useQuery({
@@ -138,17 +101,8 @@ export function CommandPalette() {
   // A bank to renew would leave for the bank's site, and a connection with
   // a fix needs the person: Sync now runs only what can simply run again,
   // and isn't offered when nothing can.
-  const runnable = connections.filter((c) => c.action !== "renew" && !c.fix)
-  async function syncAll() {
-    const results = await Promise.allSettled(runnable.map((c) => c.run()))
-    void queryClient.invalidateQueries({ queryKey: ["enable-banking"] })
-    void queryClient.invalidateQueries({ queryKey: ["connections", "ibkr"] })
-    void queryClient.invalidateQueries({
-      queryKey: ["connections", "snaptrade"],
-    })
-    const failed = results.find((r) => r.status === "rejected")
-    if (failed) toast.error((failed.reason as Error).message)
-  }
+  const runnable = runnableSyncs(connections)
+  const sync = useRunConnections()
 
   // Only entries for the text as it stands: while it's still settling, or the
   // last search's rows stand in for the new one's, there are none to show.
@@ -368,7 +322,7 @@ export function CommandPalette() {
               </CommandItem>
               {runnable.length > 0 && (
                 <CommandItem
-                  onSelect={() => go(syncAll)}
+                  onSelect={() => go(() => sync.mutate(runnable))}
                   keywords={["refresh", "bank"]}
                 >
                   Sync now

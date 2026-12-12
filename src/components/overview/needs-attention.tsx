@@ -12,6 +12,7 @@ import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { api, queries } from "@/lib/api"
+import { embedded } from "@/lib/platform"
 
 // Keep the bank and IBKR recovery actions from Attention. The ledger count
 // includes recent entries too, even during the agent's 24-hour grace period.
@@ -141,7 +142,11 @@ function Row({ item }: { item: AttentionItem }) {
         />
       )}
       <span className="min-w-0 flex-1 text-pretty">{item.text}</span>
-      <Action item={item} />
+      {embedded ? (
+        <span className="text-muted-foreground">Manage in Florin</span>
+      ) : (
+        <Action item={item} />
+      )}
     </li>
   )
 }

@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto"
 import { mkdirSync } from "node:fs"
-import { dirname } from "node:path"
+import { dirname, resolve } from "node:path"
 import { eq } from "drizzle-orm"
 import { drizzle } from "drizzle-orm/node-sqlite"
 import { migrateSync } from "drizzle-orm/sqlite-core/async/session"
@@ -128,17 +128,24 @@ function addDefaultCategories(database: ReturnType<typeof drizzle>) {
 
 export type Database = ReturnType<typeof openDatabase>
 
-let current: Database | undefined
+const processState = globalThis as {
+  __florinDatabase?: { path: string; database: Database }
+}
 
 /** The open database, opened (and migrated) on first use. */
 export function db(): Database {
-  current ??= openDatabase(databasePath())
-  return current
+  const path = resolve(databasePath())
+  const current = processState.__florinDatabase
+  if (current?.path === path) return current.database
+  closeDatabase()
+  const database = openDatabase(path)
+  processState.__florinDatabase = { path, database }
+  return database
 }
 
 export function closeDatabase(): void {
-  current?.$client.close()
-  current = undefined
+  processState.__florinDatabase?.database.$client.close()
+  processState.__florinDatabase = undefined
 }
 
 export { schema }

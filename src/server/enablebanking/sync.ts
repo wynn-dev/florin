@@ -21,6 +21,7 @@ import {
   getTransaction,
   importTransactions,
   inBatch,
+  liveTransactionChange,
   logChange,
   releaseLeg,
 } from "../data"
@@ -262,24 +263,14 @@ const daysApart = (a: string, b: string) =>
 /** Ids florin gives bank rows; any other row (typed in, or from a CSV) has no bank id yet. */
 const BANK_ID = /^(er|h|pend|eb):/
 
-/** Whether the row was typed in or imported (its first log line isn't a bank sync's). */
-function addedByPerson(
-  tx: Pick<ReturnType<typeof db>, "select">,
-  id: number
-): boolean {
-  const first = tx
+function creator(tx: Pick<ReturnType<typeof db>, "select">, id: number) {
+  return tx
     .select({ actor: changes.actor })
     .from(changes)
-    .where(
-      and(
-        eq(changes.entity, "transaction"),
-        eq(changes.entityId, id),
-        eq(changes.action, "create")
-      )
-    )
+    .innerJoin(transactions, liveTransactionChange())
+    .where(and(eq(changes.entityId, id), eq(changes.action, "create")))
     .orderBy(changes.id)
-    .get()
-  return !!first && !first.actor.startsWith("bank-sync")
+    .get()?.actor
 }
 
 /**
@@ -332,6 +323,29 @@ export function applyRows(
     let removed = 0
     let matched = 0
     let unmatched = 0
+    function mirrorBooking(
+      row: typeof transactions.$inferSelect,
+      amount: number
+    ) {
+      if (!row.transferId || row.transferId <= row.id || row.amount === amount)
+        return
+      const source = getTransaction(row.id, tx)
+      if (
+        source.transferKept ||
+        !source.transferAccountId ||
+        getAccount(source.transferAccountId).currency !== account.currency
+      )
+        return
+      tx.update(transactions)
+        .set({ amount: -amount })
+        .where(
+          and(
+            eq(transactions.id, row.transferId),
+            eq(transactions.transferId, row.id)
+          )
+        )
+        .run()
+    }
     const settled = new Set<number>()
     let fresh: Row[] = []
     for (const row of live) {
@@ -348,6 +362,7 @@ export function applyRows(
         existing.amount !== row.amount ||
         existing.date !== row.date
       ) {
+        mirrorBooking(existing, row.amount)
         tx.update(transactions)
           .set({
             status: row.status,
@@ -390,6 +405,7 @@ export function applyRows(
         )[0]
       if (booked) {
         fresh = fresh.filter((r) => r !== booked)
+        mirrorBooking(p, booked.amount)
         tx.update(transactions)
           .set({
             importedId: booked.importedId,
@@ -402,7 +418,11 @@ export function applyRows(
           .where(eq(transactions.id, p.id))
           .run()
         updated++
-      } else if (addedByPerson(tx, p.id)) {
+        continue
+      }
+      const addedBy = creator(tx, p.id)
+      if (!addedBy) continue
+      if (!addedBy.startsWith("bank-sync")) {
         tx.update(transactions)
           .set({
             importedId: null,
