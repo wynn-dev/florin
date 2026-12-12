@@ -10,6 +10,7 @@ import {
 } from "@tanstack/react-query"
 import { toast } from "sonner"
 import { api } from "@/lib/api"
+import { nextOffset } from "./ledger"
 import type { InfiniteData, QueryClient } from "@tanstack/react-query"
 import type { HistoryLine } from "@/shared/activity"
 import type { CsvPreview } from "@/shared/import"
@@ -40,18 +41,16 @@ export function qs(params: object): string {
 }
 
 export const transactionQueries = {
-  list: (filter: TransactionFilter) =>
+  list: (filter: TransactionFilter, limit = PAGE_SIZE) =>
     infiniteQueryOptions({
-      queryKey: ["transactions", "list", filter],
+      queryKey: ["transactions", "list", filter, limit],
       queryFn: ({ pageParam }) =>
         api<TransactionPage>(
-          `/transactions${qs({ ...filter, limit: PAGE_SIZE, offset: pageParam })}`
+          `/transactions${qs({ ...filter, limit, offset: pageParam })}`
         ),
       initialPageParam: 0,
-      getNextPageParam: (last, pages) => {
-        const loaded = pages.reduce((n, p) => n + p.items.length, 0)
-        return loaded < last.total ? loaded : undefined
-      },
+      getNextPageParam: (last, pages, offset) =>
+        nextOffset(last, pages, offset, filter.uncategorized),
     }),
   /** How many on-budget transactions still need a category. */
   uncategorized: (accountId?: number) =>
@@ -97,6 +96,7 @@ export function invalidateAfterEdit(client: QueryClient) {
     "reports",
     "activity",
     "payees",
+    "attention",
   ])
     void client.invalidateQueries({ queryKey: [key] })
 }
@@ -137,38 +137,22 @@ function errorToast(error: Error, retry: () => void) {
   })
 }
 
-/**
- * Applies one patch to several transactions. `preview` is how a row looks
- * once patched, shown at once; `keep` leaves the current list in place (the
- * Uncategorised view keeps categorised rows, dimmed, until the person leaves).
- */
+/** Only advance to the next entry once the server confirms the edit. */
 export function useUpdateTransactions() {
   const client = useQueryClient()
-  const mutation = useMutation({
+  return useMutation({
     mutationFn: (input: {
       ids: number[]
       patch: TransactionPatch
-      preview?: (t: Transaction) => Transaction
+      /** Keep reviewed rows in place until the person leaves this view. */
       keep?: boolean
     }) =>
       api<Transaction[]>("/transactions", {
         method: "PATCH",
         body: { ids: input.ids, patch: input.patch },
       }),
-    onMutate: async (input) => {
-      await client.cancelQueries({ queryKey: ["transactions", "list"] })
-      const ids = new Set(input.ids)
-      const preview = input.preview
-      return {
-        rollback: preview
-          ? patchLists(client, (t) => (ids.has(t.id) ? preview(t) : t))
-          : () => {},
-      }
-    },
-    onError: (error, input, context) => {
-      context?.rollback()
-      errorToast(error, () => mutation.mutate(input))
-    },
+    onMutate: () =>
+      client.cancelQueries({ queryKey: ["transactions", "list"] }),
     onSuccess: (updated) => {
       const byId = new Map(updated.map((t) => [t.id, t]))
       patchLists(client, (t) => {
@@ -179,7 +163,13 @@ export function useUpdateTransactions() {
     },
     onSettled: (_data, _error, input) => {
       if (!input.keep) return invalidateAfterEdit(client)
-      for (const key of ["accounts", "budget", "reports", "activity"])
+      for (const key of [
+        "accounts",
+        "budget",
+        "reports",
+        "activity",
+        "attention",
+      ])
         void client.invalidateQueries({ queryKey: [key] })
       void client.invalidateQueries({
         queryKey: ["transactions"],
@@ -190,7 +180,6 @@ export function useUpdateTransactions() {
       })
     },
   })
-  return mutation
 }
 
 /**

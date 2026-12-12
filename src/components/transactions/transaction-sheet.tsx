@@ -1,7 +1,8 @@
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { useForm } from "@tanstack/react-form"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
-import { ChevronDownIcon } from "lucide-react"
+import { ChevronDownIcon, XIcon } from "lucide-react"
+import { DeleteDialog } from "./delete-dialog"
 import { queries } from "@/lib/api"
 import {
   currencySymbol,
@@ -79,12 +80,14 @@ export function TransactionSheet({
   open,
   onOpenChange,
   transaction,
+  onNext,
   defaultAccountId,
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
   /** The transaction to edit; absent or null to add one. */
   transaction?: Transaction | null
+  onNext?: () => void
   /** The account a new transaction starts in. */
   defaultAccountId?: number
 }) {
@@ -100,13 +103,14 @@ export function TransactionSheet({
       transaction={editing ?? null}
       defaultAccountId={defaultAccountId}
       onDone={() => onOpenChange(false)}
+      onNext={onNext}
     />
   )
 
   if (isMobile)
     return (
       <Drawer open={open} onOpenChange={onOpenChange}>
-        <DrawerContent className="max-h-[92svh]">
+        <DrawerContent className="gap-0 data-[vaul-drawer-direction=bottom]:max-h-[92dvh]">
           <DrawerHeader className="pb-2 text-left">
             <DrawerTitle>{title}</DrawerTitle>
           </DrawerHeader>
@@ -117,7 +121,7 @@ export function TransactionSheet({
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent
-        className="w-full gap-0 sm:max-w-[420px]"
+        className="w-full gap-0 data-[side=right]:sm:max-w-[440px]"
         // Editing opens to read; the first field isn't focused until clicked.
         onOpenAutoFocus={(e) => {
           if (transaction) e.preventDefault()
@@ -185,10 +189,12 @@ function TransactionForm({
   transaction: t,
   defaultAccountId,
   onDone,
+  onNext,
 }: {
   transaction: Transaction | null
   defaultAccountId?: number
   onDone: () => void
+  onNext?: () => void
 }) {
   const client = useQueryClient()
   const accountList = useQuery(queries.accounts()).data ?? []
@@ -199,6 +205,8 @@ function TransactionForm({
   const save = useSaveTransaction()
   const remove = useDeleteTransactions()
   const [error, setError] = useState<string | null>(null)
+  const advance = useRef(false)
+  const [deleting, setDeleting] = useState(false)
   const initial = initialValues(t, defaultAccountId, currency)
 
   const form = useForm({
@@ -206,10 +214,11 @@ function TransactionForm({
     onSubmit: async ({ value }) => {
       setError(null)
       const input = toInput(value, t, initial, currency)
-      if (!input) return onDone()
+      const finish = advance.current && onNext ? onNext : onDone
+      if (!input) return finish()
       try {
         await save.mutateAsync(input)
-        onDone()
+        finish()
       } catch (e) {
         setError(e instanceof Error ? e.message : "That didn't save.")
       }
@@ -221,11 +230,13 @@ function TransactionForm({
       className="flex min-h-0 flex-1 flex-col"
       onSubmit={(e) => {
         e.preventDefault()
+        advance.current =
+          e.nativeEvent.submitter?.getAttribute("name") === "next"
         void form.handleSubmit()
       }}
     >
-      <div className="flex min-h-0 flex-1 flex-col gap-8 overflow-y-auto px-6 pt-3 pb-6">
-        <FieldGroup className="gap-5">
+      <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-4 pt-3 pb-5 sm:px-6">
+        <FieldGroup className="gap-4">
           <div className="grid grid-cols-2 gap-3">
             <form.Field name="date">
               {(field) => (
@@ -276,13 +287,55 @@ function TransactionForm({
             </form.Field>
           </div>
 
+          <form.Subscribe selector={(s) => s.values.accountId}>
+            {(accountId) => (
+              <form.Field
+                name="amount"
+                validators={{
+                  onSubmit: ({ value }) =>
+                    value === null || value === 0
+                      ? "Enter an amount"
+                      : undefined,
+                }}
+              >
+                {(field) => (
+                  <Field data-invalid={field.state.meta.errors.length > 0}>
+                    <FieldLabel htmlFor="t-amount">Amount</FieldLabel>
+                    <AmountInput
+                      id="t-amount"
+                      value={field.state.value}
+                      onChange={field.handleChange}
+                      currency={currency(accountId)}
+                      invalid={field.state.meta.errors.length > 0}
+                    />
+                    <FieldError errors={toErrors(field.state.meta.errors)} />
+                  </Field>
+                )}
+              </form.Field>
+            )}
+          </form.Subscribe>
+
           <form.Subscribe selector={(s) => s.values.category}>
             {(category) =>
               category?.type !== "transfer" && (
                 <form.Field name="payee">
                   {(field) => (
                     <Field>
-                      <FieldLabel htmlFor="t-payee">Payee</FieldLabel>
+                      <div className="flex items-center justify-between">
+                        <FieldLabel htmlFor="t-payee">Payee</FieldLabel>
+                        {field.state.value && (
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon-xs"
+                            aria-label="Clear payee"
+                            className="-my-1"
+                            onClick={() => field.handleChange(null)}
+                          >
+                            <XIcon />
+                          </Button>
+                        )}
+                      </div>
                       <PayeePicker
                         id="t-payee"
                         value={field.state.value}
@@ -297,12 +350,16 @@ function TransactionForm({
                             .then((last) => {
                               if (
                                 last?.categoryId &&
+                                form.getFieldValue("payee")?.id === choice.id &&
                                 !form.getFieldValue("category")
                               )
                                 form.setFieldValue("category", {
                                   type: "category",
                                   id: last.categoryId,
                                 })
+                            })
+                            .catch(() => {
+                              /* The suggestion is optional. */
                             })
                         }}
                       />
@@ -318,7 +375,23 @@ function TransactionForm({
               <form.Field name="category">
                 {(field) => (
                   <Field>
-                    <FieldLabel htmlFor="t-category">Category</FieldLabel>
+                    <div className="flex items-center justify-between">
+                      <FieldLabel htmlFor="t-category">
+                        Category or transfer
+                      </FieldLabel>
+                      {field.state.value?.type === "category" && (
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon-xs"
+                          aria-label="Clear category"
+                          className="-my-1"
+                          onClick={() => field.handleChange(null)}
+                        >
+                          <XIcon />
+                        </Button>
+                      )}
+                    </div>
                     <CategoryPicker
                       id="t-category"
                       value={field.state.value}
@@ -365,34 +438,6 @@ function TransactionForm({
                 </form.Field>
               )
             }}
-          </form.Subscribe>
-
-          <form.Subscribe selector={(s) => s.values.accountId}>
-            {(accountId) => (
-              <form.Field
-                name="amount"
-                validators={{
-                  onSubmit: ({ value }) =>
-                    value === null || value === 0
-                      ? "Enter an amount"
-                      : undefined,
-                }}
-              >
-                {(field) => (
-                  <Field data-invalid={field.state.meta.errors.length > 0}>
-                    <FieldLabel htmlFor="t-amount">Amount</FieldLabel>
-                    <AmountInput
-                      id="t-amount"
-                      value={field.state.value}
-                      onChange={field.handleChange}
-                      currency={currency(accountId)}
-                      invalid={field.state.meta.errors.length > 0}
-                    />
-                    <FieldError errors={toErrors(field.state.meta.errors)} />
-                  </Field>
-                )}
-              </form.Field>
-            )}
           </form.Subscribe>
 
           <form.Subscribe
@@ -448,38 +493,61 @@ function TransactionForm({
         {t && <History id={t.id} />}
       </div>
 
-      <div className="flex items-center gap-2 border-t px-6 py-3">
-        {t && (
-          <Button
-            type="button"
-            variant="ghost"
-            className="-ml-2.5 text-muted-foreground hover:text-negative"
-            onClick={() => {
-              remove.mutate([t])
-              onDone()
-            }}
-          >
-            Delete
-          </Button>
-        )}
-        {error && (
-          <span role="alert" className="truncate text-sm text-negative">
-            {error}
-          </span>
-        )}
-        <form.Subscribe selector={(s) => s.isSubmitting}>
-          {(submitting) => (
+      {t && deleting && (
+        <DeleteDialog
+          rows={[t]}
+          onCancel={() => setDeleting(false)}
+          onDelete={() => {
+            remove.mutate([t])
+            onDone()
+          }}
+        />
+      )}
+      {error && (
+        <p
+          role="alert"
+          className="max-h-24 overflow-auto px-4 py-2 text-sm text-negative sm:px-6"
+        >
+          {error}
+        </p>
+      )}
+      <form.Subscribe selector={(s) => [s.isSubmitting, s.isDirty] as const}>
+        {([submitting, dirty]) => (
+          <div className="flex shrink-0 items-center gap-2 border-t px-4 py-3 sm:px-6">
+            {t && (
+              <Button
+                type="button"
+                disabled={submitting}
+                variant="ghost"
+                className="-ml-2 text-muted-foreground hover:text-negative"
+                onClick={() => setDeleting(true)}
+              >
+                Delete
+              </Button>
+            )}
             <Button
               type="submit"
-              className="ml-auto min-w-20"
+              className="order-2 min-w-16"
               disabled={submitting}
             >
               {submitting && <Spinner />}
               {t ? "Save" : "Add"}
             </Button>
-          )}
-        </form.Subscribe>
-      </div>
+            <div className="order-1 ml-auto">
+              {onNext && (
+                <Button
+                  type="submit"
+                  name="next"
+                  variant="outline"
+                  disabled={submitting}
+                >
+                  {dirty ? "Save & next" : "Next"}
+                </Button>
+              )}
+            </div>
+          </div>
+        )}
+      </form.Subscribe>
     </form>
   )
 }
@@ -669,7 +737,7 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div className="flex items-baseline justify-between gap-4 text-sm">
       <dt className="shrink-0 text-muted-foreground">{label}</dt>
-      <dd className="min-w-0 truncate text-right">{children}</dd>
+      <dd className="min-w-0 text-right wrap-anywhere">{children}</dd>
     </div>
   )
 }

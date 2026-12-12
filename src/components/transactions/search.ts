@@ -9,7 +9,18 @@ import {
 } from "@/lib/format"
 import type { TransactionFilter } from "@/shared/types"
 
+export const scopes = {
+  spending: "Spending",
+  income: "Income",
+  goal: "Goal spending",
+  budget: "Budget activity",
+  cash: "Net cash flow",
+} as const
+
 export type TransactionSearch = {
+  /** Preserve report semantics that aren't filters on the transactions API. */
+  scope?: keyof typeof scopes
+  accountIds?: number[]
   search?: string
   accountId?: number
   payeeId?: number
@@ -28,16 +39,24 @@ function positiveInt(value: unknown): number | undefined {
   return Number.isSafeInteger(n) && n > 0 ? n : undefined
 }
 
+function positiveIds(value: unknown) {
+  const ids = Array.isArray(value)
+    ? value
+    : typeof value === "string" || typeof value === "number"
+      ? String(value).split(",")
+      : []
+  const valid = [
+    ...new Set(ids.map(positiveInt).filter((n) => n !== undefined)),
+  ]
+  return valid.length ? valid : undefined
+}
+
 /** Reads /transactions' search params, dropping anything malformed. */
 export function validateTransactionSearch(
   raw: Record<string, unknown>
 ): TransactionSearch {
-  const ids = Array.isArray(raw.categoryIds)
-    ? raw.categoryIds
-    : typeof raw.categoryIds === "string" || typeof raw.categoryIds === "number"
-      ? String(raw.categoryIds).split(",")
-      : []
-  const categoryIds = ids.map(positiveInt).filter((n) => n !== undefined)
+  const accountId = positiveInt(raw.accountId)
+  const accountIds = accountId ? undefined : positiveIds(raw.accountIds)
   const date = (v: unknown) =>
     typeof v === "string" && ISO_DATE.test(v) ? v : undefined
   return {
@@ -48,9 +67,15 @@ export function validateTransactionSearch(
         : typeof raw.search === "string" && raw.search.trim()
           ? raw.search
           : undefined,
-    accountId: positiveInt(raw.accountId),
+    scope:
+      typeof raw.scope === "string" && Object.hasOwn(scopes, raw.scope)
+        ? (raw.scope as keyof typeof scopes)
+        : undefined,
+    accountId:
+      accountId ?? (accountIds?.length === 1 ? accountIds[0] : undefined),
+    accountIds: accountIds && accountIds.length > 1 ? accountIds : undefined,
     payeeId: positiveInt(raw.payeeId),
-    categoryIds: categoryIds.length ? categoryIds : undefined,
+    categoryIds: positiveIds(raw.categoryIds),
     from: date(raw.from),
     to: date(raw.to),
     uncategorized:

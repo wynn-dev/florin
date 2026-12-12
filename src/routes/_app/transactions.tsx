@@ -1,4 +1,5 @@
 import { useState } from "react"
+import { PlusIcon } from "lucide-react"
 import { createFileRoute } from "@tanstack/react-router"
 import { queries } from "@/lib/api"
 import { useCommand } from "@/lib/commands"
@@ -36,18 +37,12 @@ function Transactions() {
       title="Transactions"
       actions={
         <>
-          <Button
-            variant="outline"
-            className="hidden md:inline-flex"
-            onClick={() => setImporting(true)}
-          >
+          <Button variant="ghost" onClick={() => setImporting(true)}>
             Import
           </Button>
-          <Button
-            className="hidden md:inline-flex"
-            onClick={() => setAdding(true)}
-          >
-            New transaction
+          <Button aria-label="New transaction" onClick={() => setAdding(true)}>
+            <PlusIcon />
+            <span className="hidden md:inline">New transaction</span>
           </Button>
         </>
       }
