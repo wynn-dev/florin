@@ -1,16 +1,19 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
-import {
-  keepPreviousData,
-  useInfiniteQuery,
-  useQuery,
-} from "@tanstack/react-query"
+import { useInfiniteQuery, useQuery } from "@tanstack/react-query"
 import { Link } from "@tanstack/react-router"
 import { useWindowVirtualizer } from "@tanstack/react-virtual"
-import { MoreHorizontalIcon, PlusIcon, XIcon } from "lucide-react"
+import { MoreHorizontalIcon, XIcon, ArrowRightIcon } from "lucide-react"
+import { toast } from "sonner"
 import { cn } from "@/lib/utils"
 import { queries } from "@/lib/api"
-import { formatDate, formatDayHeading, formatMoney } from "@/lib/format"
-import { useIsMobile } from "@/hooks/use-mobile"
+import {
+  formatDate,
+  formatDayHeading,
+  formatMoney,
+  formatMonthTick,
+  today,
+  formatQuantity,
+} from "@/lib/format"
 import { CategoryList } from "@/components/category-picker"
 import { Money } from "@/components/money"
 import { EmptyState, SectionError } from "@/components/states"
@@ -27,7 +30,6 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover"
-import { Separator } from "@/components/ui/separator"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import {
@@ -35,19 +37,22 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip"
+import { DeleteDialog } from "./delete-dialog"
+import { Review } from "./review"
 import { TransactionFilters } from "./filters"
 import { ImportCsvDialog } from "./import-csv-dialog"
-import { CategoryCell, TruncatedText, payeeText, transferText } from "./parts"
+import { CategoryCell, TruncatedText, payeeText, takesCategory } from "./parts"
 import {
   transactionQueries,
   useDeleteTransactions,
   useLinkTransfer,
   useUpdateTransactions,
 } from "./queries"
-import { hasFilters, toFilter } from "./search"
+import { olderThanPage, scopeAmount } from "./ledger"
+import { dateLabel, hasFilters, scopes, toFilter } from "./search"
 import { TransactionSheet } from "./transaction-sheet"
 import { linkProblem } from "@/shared/transfers"
-import type { Account, Transaction, TransactionPage } from "@/shared/types"
+import type { Account, Transaction } from "@/shared/types"
 import type { TransactionSearch } from "./search"
 
 type Props = {
@@ -80,23 +85,31 @@ export function TransactionsTable({
   const [local, setLocal] = useState<TransactionSearch>({})
   const search = controlled ?? local
   const setSearch = onSearchChange ?? setLocal
-  const isMobile = useIsMobile()
+  // The sidebar and account panels can leave tablet-sized windows much
+  // narrower than the viewport. Never squeeze the payee column to zero.
+  const ledger = useRef<HTMLDivElement>(null)
+  const [compact, setCompact] = useState(false)
+  useLayoutEffect(() => {
+    const el = ledger.current!
+    const measure = () => setCompact(el.clientWidth < 680)
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [])
   const filter = toFilter(search, accountId)
   const scopedTo = accountId ?? search.accountId
 
   const list = useInfiniteQuery({
     ...transactionQueries.list(filter),
-    placeholderData: keepPreviousData,
-    // In the Uncategorised view rows stay put until the person leaves it.
     refetchOnWindowFocus: !search.uncategorized,
   })
-  const accountList = useQuery(queries.accounts()).data
+  const accountList = useQuery(queries.accounts())
+  const categories = useQuery(queries.categories())
   const accounts = useMemo(
-    () => new Map((accountList ?? []).map((a) => [a.id, a])),
-    [accountList]
+    () => new Map((accountList.data ?? []).map((a) => [a.id, a])),
+    [accountList.data]
   )
-  const budgetCurrency = useQuery(queries.settings()).data?.currency
-
   const [editing, setEditing] = useState<Transaction | null>(null)
   const [adding, setAdding] = useState(false)
   const [importing, setImporting] = useState(false)
@@ -104,178 +117,351 @@ export function TransactionsTable({
   const importCsv = onImport ?? (() => setImporting(true))
 
   const rows = useMemo(
-    () => list.data?.pages.flatMap((p) => p.items) ?? [],
+    () => list.data?.pages.flatMap((page) => page.items) ?? [],
     [list.data]
   )
   const last = list.data?.pages.at(-1)
-
+  const [queue, setQueue] = useState<Transaction[] | null>(null)
+  const [deleting, setDeleting] = useState<Transaction[] | null>(null)
   const [selected, setSelected] = useState<Set<number>>(() => new Set())
-  const filterKey = JSON.stringify(filter)
+  const filterKey = JSON.stringify([filter, search.open])
   const [selectionKey, setSelectionKey] = useState(filterKey)
   if (filterKey !== selectionKey) {
     setSelectionKey(filterKey)
     setSelected(new Set())
+    setQueue(null)
+    setDeleting(null)
+    setEditing(null)
   }
-
+  const picked = rows.filter((t) => selected.has(t.id))
+  const clear = () => setSelected(new Set())
+  const toggle = (id: number) => {
+    const next = new Set(selected)
+    if (next.has(id)) next.delete(id)
+    else next.add(id)
+    setSelected(next)
+  }
   const update = useUpdateTransactions()
-  const categorise = (ids: number[], categoryId: number) => {
-    const groups = queryCategories()
-    update.mutate({
-      ids,
-      patch: { categoryId },
-      keep: !!search.uncategorized,
-      preview: (t) => ({
-        ...t,
-        categoryId,
-        categoryName: groups.get(categoryId) ?? t.categoryName,
-      }),
-    })
-  }
-  const categoryNames = useQuery(queries.categories()).data
-  const queryCategories = () =>
-    new Map(
-      (categoryNames ?? []).flatMap((g) =>
-        g.categories.map((c) => [c.id, c.name] as const)
-      )
-    )
   const remove = useDeleteTransactions()
   const link = useLinkTransfer()
-
-  // One currency in the column: its code goes in the header and cells drop the symbol.
-  const currencies = new Set(
-    scopedTo !== undefined
-      ? [accounts.get(scopedTo)?.currency]
-      : (accountList ?? []).map((a) => a.currency)
+  const busy = update.isPending || remove.isPending || link.isPending
+  const categorise = (targets: Transaction[], categoryId: number) => {
+    if (busy || !targets.length) return
+    update.mutate(
+      {
+        ids: targets.map((t) => t.id),
+        patch: { categoryId },
+        keep: !!search.uncategorized,
+      },
+      {
+        onSuccess: () => clear(),
+        onError: (e) => toast.error(e.message || "That didn’t save."),
+      }
+    )
+  }
+  const more =
+    list.hasNextPage && !list.isFetching && !list.isError && !busy && !queue
+  const loadMore = () => {
+    if (more) void list.fetchNextPage()
+  }
+  // A palette result or Activity entry can be many pages back. Only open a
+  // row actually in this query, and never turn a link into a bulk selection.
+  const target =
+    search.open && !editing ? rows.find((t) => t.id === search.open) : undefined
+  const lookup = useQuery(
+    transactionQueries.linked(
+      !editing && !target && list.hasNextPage ? search.open : undefined
+    )
   )
-  const columnCurrency = currencies.size === 1 ? [...currencies][0] : undefined
-
+  const tail = rows.at(-1)
+  const seeking = lookup.data && tail && olderThanPage(lookup.data, tail)
+  useEffect(() => {
+    if (
+      !search.open ||
+      editing ||
+      !list.data ||
+      list.isFetching ||
+      list.isError ||
+      !accountList.data ||
+      !categories.data
+    )
+      return
+    if (target) {
+      setEditing(target)
+    } else if (list.hasNextPage && lookup.isPending) {
+      return
+    } else if (list.hasNextPage && seeking) {
+      void list.fetchNextPage()
+    } else {
+      toast.error(
+        lookup.error?.message ?? "This entry is no longer in these results."
+      )
+      setSearch({ ...search, open: undefined })
+    }
+  }, [
+    search,
+    editing,
+    list.data,
+    list.isFetching,
+    list.isError,
+    list.hasNextPage,
+    list.fetchNextPage,
+    accountList.data,
+    categories.data,
+    target,
+    lookup.isPending,
+    lookup.error,
+    seeking,
+    setSearch,
+  ])
+  const pending = search.uncategorized
+    ? rows.filter((t) => t.categoryId === null && takesCategory(t, accounts))
+    : []
+  // Keep the original review batch in place even as categorisation removes
+  // entries from the server result. Subsequent pages see only the remainder.
+  const summary = search.uncategorized ? list.data?.pages[0] : last
+  const count = summary?.total ?? 0
+  const sums = summary?.sums ?? []
+  const scope = search.scope
+  const problem = [list, accountList, categories].find((q) => q.isError)
+  const selecting = picked.length > 0
+  const showBalance =
+    scopedTo !== undefined &&
+    runningBalance &&
+    (accountId !== undefined || accounts.get(scopedTo)?.type !== "investment")
+  const showAccount = scopedTo === undefined
+  const editingIndex = editing ? rows.findIndex((t) => t.id === editing.id) : -1
+  const next = editingIndex === -1 ? undefined : rows[editingIndex + 1]
+  const rowProps = {
+    rows,
+    accounts,
+    linkedId: search.open ? (editing?.id ?? search.open) : undefined,
+    showBalance,
+    showAccount,
+    selected,
+    toggle,
+    dimCategorised: !!search.uncategorized,
+    onOpen: (t: Transaction) => (selecting ? toggle(t.id) : setEditing(t)),
+    onCategorise: (t: Transaction, id: number) => categorise([t], id),
+    onDelete: (t: Transaction) => setDeleting([t]),
+    loadMore,
+  }
   let body
-  if (list.data === undefined) {
-    body = list.isError ? (
+  if (problem && (!rows.length || !categories.data || !accountList.data)) {
+    body = (
       <SectionError
         message="Couldn't load transactions."
-        onRetry={() => void list.refetch()}
-        retrying={list.isFetching}
+        onRetry={() => void problem.refetch()}
+        retrying={problem.isFetching}
       />
-    ) : (
-      <TableSkeleton />
     )
-  } else if (rows.length === 0) {
+  } else if (!list.data || !categories.data || !accountList.data) {
+    body = <TableSkeleton />
+  } else if (!rows.length) {
     body = hasFilters(search, accountId !== undefined) ? (
-      <EmptyState title="Nothing matches these filters">
-        <Button
-          variant="outline"
-          onClick={() =>
-            setSearch(
-              accountId === undefined ? {} : { accountId: search.accountId }
-            )
-          }
-        >
+      <EmptyState
+        title={
+          search.uncategorized
+            ? "Nothing to categorise here"
+            : "Nothing matches these filters"
+        }
+      >
+        <Button variant="outline" onClick={() => setSearch({})}>
           Clear filters
         </Button>
       </EmptyState>
     ) : (
       <EmptyState title="No transactions yet">
-        <Button onClick={add}>Add one</Button>
-        <Button variant="outline" onClick={importCsv}>
-          Import CSV
-        </Button>
+        {accounts.size > 0 && (
+          <>
+            <Button onClick={add}>Add one</Button>
+            <Button variant="outline" onClick={importCsv}>
+              Import CSV
+            </Button>
+          </>
+        )}
         {accountId === undefined && (
           <Button variant="outline" asChild>
-            <Link to="/accounts">Connect a bank</Link>
+            <Link to="/accounts">
+              {accounts.size ? "Connect a bank" : "Add an account"}
+            </Link>
           </Button>
         )}
       </EmptyState>
     )
-  } else if (isMobile) {
-    body = (
-      <PhoneList
-        rows={rows}
-        accounts={accounts}
-        budgetCurrency={budgetCurrency}
-        hasMore={list.hasNextPage}
-        loadMore={() => {
-          if (!list.isFetching) void list.fetchNextPage()
-        }}
-        onOpen={setEditing}
-      />
-    )
   } else {
     body = (
-      <DesktopTable
-        rows={rows}
-        accounts={accounts}
-        showAccount={scopedTo === undefined}
-        showBalance={scopedTo !== undefined && runningBalance}
-        columnCurrency={columnCurrency}
-        budgetCurrency={budgetCurrency}
-        dimCategorised={!!search.uncategorized}
-        selected={selected}
-        onSelect={setSelected}
-        onCategorise={(t, id) => categorise([t.id], id)}
-        onOpen={setEditing}
-        onDelete={(t) => remove.mutate([t])}
-        nearEnd={() => {
-          if (list.hasNextPage && !list.isFetching) void list.fetchNextPage()
-        }}
-      />
+      <>
+        <div className="flex min-h-11 flex-wrap items-center justify-between gap-x-4 gap-y-1 border-b border-rule py-1 text-sm tabular-nums">
+          <div className="flex flex-wrap items-center gap-2">
+            <span>
+              {formatQuantity(count)} {count === 1 ? "entry" : "entries"}
+            </span>
+            {search.uncategorized &&
+              !selecting &&
+              (pending.length ? (
+                <Button
+                  size="sm"
+                  className="max-md:h-9"
+                  disabled={busy}
+                  onClick={() => setQueue(pending)}
+                >
+                  Review {pending.length} <ArrowRightIcon />
+                </Button>
+              ) : (
+                <span className="text-ink">
+                  {list.hasNextPage ? "Page reviewed" : "Reviewed"}
+                </span>
+              ))}
+            {!onAdd && (
+              <Button size="sm" variant="ghost" onClick={add}>
+                New transaction
+              </Button>
+            )}
+            {list.isFetching && <Spinner className="size-3" />}
+          </div>
+          {!scope && (
+            <div className="flex flex-wrap items-baseline gap-x-3 text-muted-foreground">
+              {sums.length > 0 && <span className="text-kicker">Net</span>}
+              {sums.map((s) => (
+                <Money
+                  key={s.currency}
+                  cents={s.amount}
+                  currency={s.currency}
+                  signed
+                  className="font-medium text-foreground md:text-figure"
+                />
+              ))}
+            </div>
+          )}
+        </div>
+        <div inert={busy || !!(search.open && !editing)} aria-busy={busy}>
+          {compact ? (
+            <PhoneList {...rowProps} />
+          ) : (
+            <DesktopTable
+              {...rowProps}
+              columnCurrency={sums.length === 1 ? sums[0].currency : undefined}
+              onSelect={setSelected}
+            />
+          )}
+        </div>
+        {list.isError && (
+          <SectionError
+            message="Couldn’t refresh the ledger."
+            onRetry={() => void list.refetch()}
+            retrying={list.isFetching}
+          />
+        )}
+      </>
     )
   }
-
   return (
-    <div className="flex flex-col gap-4">
+    <div ref={ledger} className="flex min-w-0 flex-col gap-3">
+      {scope && (
+        <div className="flex min-h-9 flex-wrap items-center gap-x-2 gap-y-1 text-sm">
+          <button
+            type="button"
+            className="flex items-center gap-1 text-title text-ink hover:underline"
+            aria-label={`Remove ${scopes[scope]} scope`}
+            onClick={() => setSearch({ ...search, scope: undefined })}
+          >
+            {scopes[scope]} <XIcon className="size-3" />
+          </button>
+          {search.categoryIds && (
+            <span className="min-w-0 truncate">
+              ·{" "}
+              {search.categoryIds
+                .map(
+                  (id) =>
+                    categories.data
+                      ?.flatMap((g) => g.categories)
+                      .find((c) => c.id === id)?.name ?? `#${id}`
+                )
+                .join(", ")}
+            </span>
+          )}
+          {search.uncategorized && <span>· Uncategorised</span>}
+          {scopedTo && (
+            <span className="truncate">· {accounts.get(scopedTo)?.name}</span>
+          )}
+          {search.accountIds && (
+            <span>· {search.accountIds.length} accounts</span>
+          )}
+          {(search.from || search.to) && (
+            <span>· {dateLabel(search.from, search.to)}</span>
+          )}
+          {sums.map((s) => (
+            <span key={s.currency} className="whitespace-nowrap">
+              —{" "}
+              <Money
+                cents={scopeAmount(scope, s.amount)}
+                currency={s.currency}
+                className="text-figure"
+              />
+            </span>
+          ))}
+          <Button
+            size="sm"
+            variant="ghost"
+            className="text-muted-foreground"
+            onClick={() => setSearch({})}
+          >
+            Clear
+          </Button>
+        </div>
+      )}
       <TransactionFilters
         search={search}
         onChange={setSearch}
         accountId={accountId}
       />
-      <div className="flex flex-col">
-        {body}
-        {last && rows.length > 0 && (
-          <Footer
-            page={last}
-            fetching={list.isFetching}
-            className={cn(isMobile && "static")}
-          />
-        )}
-      </div>
-      {selected.size > 0 && !isMobile && (
+      <div className="min-w-0">{body}</div>
+      {selecting && (
         <BulkBar
-          count={selected.size}
-          link={linkable(
-            rows.filter((t) => selected.has(t.id)),
-            accounts
-          )}
-          onLink={(pair) => {
-            const [a, b] = pair.map((id) => rows.find((t) => t.id === id)!)
-            link.mutate([a, b])
-            setSelected(new Set())
-          }}
-          onCategorise={(id) => {
-            categorise([...selected], id)
-            setSelected(new Set())
-          }}
-          onDelete={() => {
-            remove.mutate(rows.filter((t) => selected.has(t.id)))
-            setSelected(new Set())
-          }}
-          onClear={() => setSelected(new Set())}
+          key={filterKey}
+          count={picked.length}
+          disabled={busy}
+          canCategorise={picked.every((t) => takesCategory(t, accounts))}
+          link={linkable(picked, accounts)}
+          onLink={() =>
+            link.mutate([picked[0], picked[1]], { onSuccess: clear })
+          }
+          onCategorise={(id) => categorise(picked, id)}
+          onDelete={() => setDeleting(picked)}
+          onClear={clear}
         />
       )}
-      {isMobile && (
-        <Button
-          size="icon-lg"
-          aria-label="New transaction"
-          onClick={add}
-          className="fixed right-4 bottom-[calc(4.5rem+env(safe-area-inset-bottom))] z-30 size-12 rounded-full shadow-lg"
-        >
-          <PlusIcon className="size-5" />
-        </Button>
+      {deleting && (
+        <DeleteDialog
+          rows={deleting}
+          onCancel={() => setDeleting(null)}
+          onDelete={() => {
+            remove.mutate(deleting)
+            clear()
+          }}
+        />
+      )}
+      {queue && (
+        <Review
+          queue={queue}
+          accounts={accounts}
+          onClose={() => setQueue(null)}
+        />
       )}
       <TransactionSheet
         open={editing !== null}
-        onOpenChange={(open) => !open && setEditing(null)}
+        onOpenChange={(open) => {
+          if (open) return
+          if (search.open) setSearch({ ...search, open: undefined })
+          else setEditing(null)
+        }}
         transaction={editing}
+        onNext={
+          next && next.id !== editing?.transferId
+            ? () => setEditing(next)
+            : undefined
+        }
       />
       {!onAdd && (
         <TransactionSheet
@@ -314,68 +500,40 @@ function TableSkeleton() {
   )
 }
 
-/** "1,284 transactions · −€3,410.22" for everything the filters match. */
-function Footer({
-  page,
-  fetching,
-  className,
-}: {
-  page: TransactionPage
-  fetching: boolean
-  className?: string
-}) {
-  return (
-    <div
-      className={cn(
-        "sticky bottom-0 z-10 flex h-10 items-center gap-2 border-t bg-background px-2 text-sm text-muted-foreground tabular-nums",
-        className
-      )}
-    >
-      <span>
-        {page.total.toLocaleString()}{" "}
-        {page.total === 1 ? "transaction" : "transactions"}
-      </span>
-      {page.sums.map((s) => (
-        <span key={s.currency}>
-          · {formatMoney(s.amount, s.currency, { signed: true })}
-        </span>
-      ))}
-      {fetching && <Spinner className="ml-auto size-3.5" />}
-    </div>
-  )
-}
-
-const ROW = 40
-
-function DesktopTable({
-  rows,
-  accounts,
-  showAccount,
-  showBalance,
-  columnCurrency,
-  budgetCurrency,
-  dimCategorised,
-  selected,
-  onSelect,
-  onCategorise,
-  onOpen,
-  onDelete,
-  nearEnd,
-}: {
+type RowProps = {
+  linkedId?: number
   rows: Transaction[]
   accounts: Map<number, Account>
   showAccount: boolean
   showBalance: boolean
-  /** Set when every row is in one currency. */
-  columnCurrency: string | undefined
-  budgetCurrency: string | undefined
   dimCategorised: boolean
   selected: Set<number>
-  onSelect: (next: Set<number>) => void
+  toggle: (id: number) => void
   onCategorise: (t: Transaction, categoryId: number) => void
   onOpen: (t: Transaction) => void
   onDelete: (t: Transaction) => void
-  nearEnd: () => void
+  loadMore: () => void
+}
+
+const ROW = 40
+function DesktopTable({
+  linkedId,
+  rows,
+  accounts,
+  showAccount,
+  showBalance,
+  dimCategorised,
+  selected,
+  onSelect,
+  columnCurrency,
+  toggle,
+  onCategorise,
+  onOpen,
+  onDelete,
+  loadMore,
+}: RowProps & {
+  columnCurrency?: string
+  onSelect: (next: Set<number>) => void
 }) {
   const ref = useRef<HTMLTableElement>(null)
   const [offset, setOffset] = useState(0)
@@ -396,179 +554,208 @@ function DesktopTable({
     overscan: 16,
     scrollMargin: offset,
   })
+  const linkedIndex = linkedId ? rows.findIndex((t) => t.id === linkedId) : -1
+  useLayoutEffect(() => {
+    if (linkedIndex >= 0 && offset)
+      virtualizer.scrollToIndex(linkedIndex, { align: "center" })
+  }, [linkedIndex, offset, virtualizer])
   const items = virtualizer.getVirtualItems()
   const lastIndex = items.at(-1)?.index ?? 0
   useEffect(() => {
-    if (lastIndex >= rows.length - 40) nearEnd()
-  }, [lastIndex, rows.length, nearEnd])
+    if (lastIndex >= rows.length - 40) loadMore()
+  }, [lastIndex, rows.length, loadMore])
 
-  useEffect(() => {
-    if (!selected.size) return
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onSelect(new Set())
-    }
-    window.addEventListener("keydown", onKey)
-    return () => window.removeEventListener("keydown", onKey)
-  }, [selected, onSelect])
-
-  const selecting = selected.size > 0
+  const selecting = rows.some((t) => selected.has(t.id))
   const allSelected = selecting && rows.every((t) => selected.has(t.id))
-  const toggle = (id: number) => {
-    const next = new Set(selected)
-    if (next.has(id)) next.delete(id)
-    else next.add(id)
-    onSelect(next)
-  }
-  const symbolFor = (t: Transaction) => {
-    const currency = accounts.get(t.accountId)?.currency ?? budgetCurrency
-    return !columnCurrency && currency !== budgetCurrency
-  }
+  const now = today()
   const before = items[0] ? items[0].start - offset : 0
   const after = items.length
     ? virtualizer.getTotalSize() - (items.at(-1)!.end - offset)
     : 0
 
   return (
-    <table ref={ref} className="w-full table-fixed text-sm">
-      <colgroup>
-        <col className="w-9" />
-        <col className="w-24" />
-        {showAccount && <col className="w-40" />}
-        <col />
-        <col className="w-48" />
-        <col />
-        <col className="w-32" />
-        {showBalance && <col className="w-32" />}
-        <col className="w-10" />
-      </colgroup>
-      <thead className="sticky top-0 z-10 bg-background">
-        <tr className="h-9 text-left text-xs font-medium text-muted-foreground [&>th]:px-2 [&>th]:font-medium [&>th]:shadow-[inset_0_-1px_0_var(--border)]">
-          <th className="pl-2!">
-            <Checkbox
-              aria-label="Select all"
-              checked={allSelected ? true : selecting ? "indeterminate" : false}
-              onCheckedChange={(on) =>
-                onSelect(on ? new Set(rows.map((t) => t.id)) : new Set())
-              }
-              className={cn(
-                "transition-opacity",
-                !selecting &&
-                  "opacity-0 hover:opacity-100 focus-visible:opacity-100"
-              )}
-            />
-          </th>
-          <th>Date</th>
-          {showAccount && <th>Account</th>}
-          <th>Payee</th>
-          <th>Category</th>
-          <th>Memo</th>
-          <th className="text-right">
-            Amount{columnCurrency && ` · ${columnCurrency}`}
-          </th>
-          {showBalance && <th className="text-right">Balance</th>}
-          <th />
-        </tr>
-      </thead>
-      <tbody>
-        {before > 0 && <tr style={{ height: before }} />}
-        {items.map((item) => {
-          const t = rows[item.index]
-          const isSelected = selected.has(t.id)
-          const pending = t.status === "pending"
-          const currency = accounts.get(t.accountId)?.currency ?? "EUR"
-          return (
-            <tr
-              key={t.id}
-              data-selected={isSelected}
-              onClick={(e) => {
-                if (
-                  (e.target as HTMLElement).closest(
-                    "button,a,input,[role=checkbox],[role=menuitem]"
+    <div className="@container">
+      <table ref={ref} className="w-full table-fixed text-sm">
+        <colgroup>
+          <col className="w-8" />
+          <col className="w-24 @3xl:w-32" />
+          <col />
+          <col className="w-[23%]" />
+          {showAccount && <col className="hidden w-[21%] @3xl:table-column" />}
+          <col className="w-32 @3xl:w-40" />
+          {showBalance && <col className="w-32 @3xl:w-36" />}
+          <col className="w-9" />
+        </colgroup>
+        <thead className="sticky top-0 z-10 bg-background">
+          <tr className="h-9 text-left [&>th]:text-kicker">
+            <th>
+              <Checkbox
+                aria-label={`Select all ${rows.length} loaded entries`}
+                title={`Select all ${rows.length} loaded entries`}
+                checked={
+                  allSelected ? true : selecting ? "indeterminate" : false
+                }
+                onCheckedChange={(on) =>
+                  onSelect(on ? new Set(rows.map((t) => t.id)) : new Set())
+                }
+              />
+            </th>
+            <th>Date</th>
+            <th>Payee</th>
+            <th>Category</th>
+            {showAccount && <th className="hidden @3xl:table-cell">Account</th>}
+            <th className="text-right">
+              Amount{columnCurrency && ` · ${columnCurrency}`}
+            </th>
+            {showBalance && <th className="text-right">Balance</th>}
+            <th />
+          </tr>
+        </thead>
+        <tbody>
+          {before > 0 && <tr style={{ height: before }} />}
+          {items.map((item) => {
+            const t = rows[item.index]
+            const first = rows[item.index - 1]?.date !== t.date
+            const pending = t.status === "pending"
+            const currency = accounts.get(t.accountId)?.currency
+            const name = payeeText(t) || "No payee"
+            const isSelected = selected.has(t.id)
+            return (
+              <tr
+                key={t.id}
+                aria-current={linkedId === t.id ? "true" : undefined}
+                data-selected={isSelected}
+                onClick={(e) => {
+                  const el = e.target as HTMLElement
+                  if (
+                    !e.currentTarget.contains(el) ||
+                    el.closest("button,a,input")
                   )
-                )
-                  return
-                if (selecting) toggle(t.id)
-                else onOpen(t)
-              }}
-              className={cn(
-                "group h-10 cursor-default border-b transition-colors hover:bg-muted/50 data-[selected=true]:bg-muted [&>td]:px-2",
-                dimCategorised && t.categoryId !== null && "opacity-50"
-              )}
-            >
-              <td className="pl-2!">
-                <Checkbox
-                  aria-label="Select"
-                  checked={isSelected}
-                  onCheckedChange={() => toggle(t.id)}
-                  className={cn(
-                    "transition-opacity",
-                    !selecting &&
-                      "opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
-                  )}
-                />
-              </td>
-              <td className="whitespace-nowrap text-muted-foreground tabular-nums">
-                {pending ? "Pending" : formatDate(t.date)}
-              </td>
-              {showAccount && (
+                    return
+                  onOpen(t)
+                }}
+                className={cn(
+                  "group h-10 cursor-pointer hover:bg-muted/60 data-[selected=true]:bg-ink/8",
+                  linkedId === t.id && "bg-ink/10",
+                  first && "[&>td]:shadow-[inset_0_1px_0_var(--rule)]",
+                  dimCategorised &&
+                    t.categoryId !== null &&
+                    "text-muted-foreground"
+                )}
+              >
                 <td>
-                  <TruncatedText>{t.accountName}</TruncatedText>
+                  <Checkbox
+                    aria-label={`Select ${name}, ${formatDate(t.date)}`}
+                    checked={isSelected}
+                    onCheckedChange={() => toggle(t.id)}
+                    className={cn(
+                      !selecting &&
+                        "opacity-0 group-hover:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100"
+                    )}
+                  />
                 </td>
-              )}
-              <td>
-                <TruncatedText
-                  className={cn(
-                    t.transferId && !t.categoryId && "text-muted-foreground"
-                  )}
-                >
-                  {payeeText(t)}
-                </TruncatedText>
-              </td>
-              <td>
-                <CategoryCell
-                  t={t}
-                  accounts={accounts}
-                  onPick={(id) => onCategorise(t, id)}
-                />
-              </td>
-              <td>
-                <TruncatedText className="text-muted-foreground">
-                  {t.notes}
-                </TruncatedText>
-              </td>
-              <td className="text-right">
-                <Money
-                  cents={t.amount}
-                  currency={currency}
-                  signed
-                  symbol={symbolFor(t)}
-                  className={cn(pending && "text-muted-foreground")}
-                />
-              </td>
-              {showBalance && (
+                <td className="text-muted-foreground tabular-nums">
+                  <time
+                    dateTime={t.date}
+                    title={formatDayHeading(t.date)}
+                    className={
+                      first ? "flex items-baseline gap-1.5" : "sr-only"
+                    }
+                  >
+                    <span className="font-display text-xl font-medium tracking-tight text-foreground">
+                      {t.date.slice(8)}
+                    </span>
+                    <span className="text-xs">
+                      {t.date === now
+                        ? "Today"
+                        : formatMonthTick(
+                            t.date,
+                            t.date.slice(0, 4) !== now.slice(0, 4)
+                          )}
+                    </span>
+                  </time>
+                </td>
+                <td className="pr-4">
+                  <button
+                    type="button"
+                    className="block w-full rounded-sm text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    onClick={() => onOpen(t)}
+                  >
+                    <TruncatedText
+                      className={cn(
+                        "font-medium",
+                        t.transferId && !t.categoryId && "text-muted-foreground"
+                      )}
+                    >
+                      {name}
+                    </TruncatedText>
+                    <TruncatedText className="text-[13px] leading-4 text-muted-foreground empty:hidden">
+                      {pending && "Pending"}
+                      {pending && t.notes && " · "}
+                      {t.notes}
+                      {showAccount && (
+                        <span className="@3xl:hidden">
+                          {(pending || t.notes) && " · "}
+                          {t.accountName}
+                        </span>
+                      )}
+                    </TruncatedText>
+                  </button>
+                </td>
+                <td className="pr-2">
+                  <CategoryCell
+                    t={t}
+                    accounts={accounts}
+                    disabled={selecting}
+                    onPick={(id) => onCategorise(t, id)}
+                  />
+                </td>
+                {showAccount && (
+                  <td className="hidden text-muted-foreground @3xl:table-cell">
+                    <TruncatedText>{t.accountName}</TruncatedText>
+                  </td>
+                )}
                 <td className="text-right">
-                  {t.balance !== undefined && (
+                  {currency && (
                     <Money
-                      cents={t.balance}
+                      cents={t.amount}
                       currency={currency}
-                      symbol={false}
-                      className="text-muted-foreground"
+                      symbol={currency !== columnCurrency}
+                      signed
+                      className={cn(
+                        "font-medium",
+                        pending && "text-muted-foreground"
+                      )}
                     />
                   )}
                 </td>
-              )}
-              <td className="pr-1!">
-                <RowMenu
-                  onEdit={() => onOpen(t)}
-                  onDelete={() => onDelete(t)}
-                />
-              </td>
-            </tr>
-          )
-        })}
-        {after > 0 && <tr style={{ height: after }} />}
-      </tbody>
-    </table>
+                {showBalance && (
+                  <td className="text-right">
+                    {t.balance !== undefined && currency && (
+                      <Money
+                        cents={t.balance}
+                        currency={currency}
+                        symbol={currency !== columnCurrency}
+                        className="text-muted-foreground"
+                      />
+                    )}
+                  </td>
+                )}
+                <td className="text-right">
+                  {!selecting && (
+                    <RowMenu
+                      onEdit={() => onOpen(t)}
+                      onDelete={() => onDelete(t)}
+                    />
+                  )}
+                </td>
+              </tr>
+            )
+          })}
+          {after > 0 && <tr style={{ height: after }} />}
+        </tbody>
+      </table>
+    </div>
   )
 }
 
@@ -623,7 +810,6 @@ function linkable(
     : { pair: [a.id, b.id] }
 }
 
-/** "12 selected · Categorise · Delete · ✕", floating at the bottom centre; with two rows, Link as transfer too. */
 function BulkBar({
   count,
   link,
@@ -631,63 +817,92 @@ function BulkBar({
   onCategorise,
   onDelete,
   onClear,
+  canCategorise,
+  disabled,
 }: {
   count: number
   link: ReturnType<typeof linkable>
-  onLink: (pair: [number, number]) => void
+  onLink: () => void
   onCategorise: (categoryId: number) => void
   onDelete: () => void
   onClear: () => void
+  canCategorise: boolean
+  disabled: boolean
 }) {
   const [open, setOpen] = useState(false)
+  useEffect(() => {
+    const escape = (event: KeyboardEvent) => {
+      if (
+        event.key === "Escape" &&
+        !event.defaultPrevented &&
+        !document.querySelector('[role="dialog"],[role="alertdialog"]')
+      )
+        onClear()
+    }
+    window.addEventListener("keydown", escape)
+    return () => window.removeEventListener("keydown", escape)
+  }, [onClear])
   return (
     <div
       role="toolbar"
       aria-label="Selected transactions"
-      className="fixed bottom-14 left-1/2 z-40 flex h-11 -translate-x-1/2 animate-in items-center gap-1 rounded-xl border bg-popover p-1 pl-3 text-sm text-popover-foreground shadow-lg fade-in-0 slide-in-from-bottom-2"
+      className="fixed bottom-[calc(4.5rem+env(safe-area-inset-bottom))] left-1/2 z-40 flex w-max max-w-[calc(100%-1rem)] -translate-x-1/2 flex-wrap items-center justify-center gap-1 rounded-md border bg-popover p-1 text-sm text-popover-foreground shadow-lg md:bottom-6"
     >
-      <span className="pr-2 tabular-nums">{count} selected</span>
-      <Separator orientation="vertical" className="my-2" />
+      <span className="px-2 tabular-nums" aria-live="polite">
+        {count} selected
+      </span>
       <Popover open={open} onOpenChange={setOpen}>
         <PopoverTrigger asChild>
-          <Button variant="ghost">Categorise</Button>
+          <Button disabled={disabled} variant="ghost">
+            Categorise
+          </Button>
         </PopoverTrigger>
-        <PopoverContent side="top" align="center" className="w-64 p-0">
-          <CategoryList
-            value={null}
-            onSelect={(choice) => {
-              if (choice.type !== "category") return
-              setOpen(false)
-              onCategorise(choice.id)
-            }}
-          />
+        <PopoverContent
+          side="top"
+          className="max-h-(--radix-popover-content-available-height) w-72 p-0"
+        >
+          {canCategorise ? (
+            <CategoryList
+              reviewing
+              value={null}
+              onSelect={(choice) => {
+                if (choice.type !== "category") return
+                setOpen(false)
+                onCategorise(choice.id)
+              }}
+            />
+          ) : (
+            <p className="p-3 text-sm">
+              Select only on-budget entries that take a category.
+            </p>
+          )}
         </PopoverContent>
       </Popover>
       {link &&
         ("pair" in link ? (
-          <Button variant="ghost" onClick={() => onLink(link.pair)}>
+          <Button disabled={disabled} variant="ghost" onClick={onLink}>
             Link as transfer
           </Button>
         ) : (
           <Tooltip>
             <TooltipTrigger asChild>
-              {/* A disabled button gets no hover; its wrapper does. */}
-              <span
-                tabIndex={0}
-                className="rounded-md outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
-              >
+              <span tabIndex={0} className="hidden md:inline-flex">
                 <Button variant="ghost" disabled>
                   Link as transfer
                 </Button>
               </span>
             </TooltipTrigger>
-            <TooltipContent side="top">{link.why}</TooltipContent>
+            <TooltipContent>{link.why}</TooltipContent>
           </Tooltip>
         ))}
-      <Button variant="ghost" onClick={onDelete}>
+      <Button
+        disabled={disabled}
+        variant="ghost"
+        className="text-negative"
+        onClick={onDelete}
+      >
         Delete
       </Button>
-      <Separator orientation="vertical" className="my-2" />
       <Button
         variant="ghost"
         size="icon"
@@ -702,31 +917,34 @@ function BulkBar({
 
 /** The phone list: days under sticky headings, payee over category, amount at the right. */
 function PhoneList({
+  linkedId,
   rows,
   accounts,
-  budgetCurrency,
-  hasMore,
   loadMore,
   onOpen,
-}: {
-  rows: Transaction[]
-  accounts: Map<number, Account>
-  budgetCurrency: string | undefined
-  hasMore: boolean
-  loadMore: () => void
-  onOpen: (t: Transaction) => void
-}) {
+  selected,
+  toggle,
+  onCategorise,
+  showAccount,
+  showBalance,
+  dimCategorised,
+}: RowProps) {
+  const selecting = rows.some((t) => selected.has(t.id))
+  const linkedRow = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    linkedRow.current?.scrollIntoView({ block: "center" })
+  }, [linkedId, rows.length])
   const sentinel = useRef<HTMLDivElement>(null)
   useEffect(() => {
     const el = sentinel.current
-    if (!el || !hasMore) return
+    if (!el) return
     const observer = new IntersectionObserver(
       ([entry]) => entry.isIntersecting && loadMore(),
       { rootMargin: "800px" }
     )
     observer.observe(el)
     return () => observer.disconnect()
-  }, [hasMore, loadMore])
+  }, [loadMore])
 
   const days: { date: string; rows: Transaction[] }[] = []
   for (const t of rows) {
@@ -735,46 +953,70 @@ function PhoneList({
   }
 
   return (
-    <div className="-mx-4 flex flex-col">
+    <div className="flex flex-col">
       {days.map((day) => (
         <section key={day.date}>
-          <h3 className="sticky top-0 z-10 bg-background/95 px-4 py-1.5 text-xs font-medium text-muted-foreground backdrop-blur">
+          <h3 className="sticky top-0 z-10 border-b border-rule bg-background py-2 text-kicker tabular-nums">
             {formatDayHeading(day.date)}
           </h3>
           {day.rows.map((t) => {
-            const currency = accounts.get(t.accountId)?.currency ?? "EUR"
-            const pending = t.status === "pending"
-            const second = [
-              t.transferId && t.categoryId
-                ? t.categoryName
-                : (transferText(t) ??
-                  t.categoryName ??
-                  (accounts.get(t.accountId)?.onBudget ? "Uncategorised" : "")),
-              pending && "Pending",
-            ]
-              .filter(Boolean)
-              .join(" · ")
+            const currency = accounts.get(t.accountId)?.currency
+            const name = payeeText(t) || "No payee"
             return (
-              <button
+              <div
                 key={t.id}
-                type="button"
-                onClick={() => onOpen(t)}
-                className="flex min-h-13 w-full items-center gap-3 px-4 py-2 text-left active:bg-muted"
+                ref={linkedId === t.id ? linkedRow : undefined}
+                aria-current={linkedId === t.id ? "true" : undefined}
+                className={cn(
+                  "flex items-center gap-2 py-1 text-sm",
+                  linkedId === t.id && "bg-ink/10",
+                  selected.has(t.id) && "bg-ink/8",
+                  dimCategorised &&
+                    t.categoryId !== null &&
+                    "text-muted-foreground"
+                )}
               >
-                <span className="flex min-w-0 flex-1 flex-col">
-                  <span className="truncate text-sm">{payeeText(t)}</span>
-                  <span className="truncate text-xs text-muted-foreground">
-                    {second}
-                  </span>
-                </span>
-                <Money
-                  cents={t.amount}
-                  currency={currency}
-                  signed
-                  symbol={currency !== budgetCurrency}
-                  className={cn("text-sm", pending && "text-muted-foreground")}
+                <Checkbox
+                  checked={selected.has(t.id)}
+                  onCheckedChange={() => toggle(t.id)}
+                  aria-label={`Select ${name}`}
+                  className="relative after:absolute after:-inset-2"
                 />
-              </button>
+                <div className="min-w-0 flex-1">
+                  <button
+                    type="button"
+                    className="flex min-h-9 w-full items-center justify-between gap-2 pt-1 text-left font-medium"
+                    onClick={() => onOpen(t)}
+                  >
+                    <span className="truncate">{name}</span>
+                    {currency && (
+                      <Money cents={t.amount} signed currency={currency} />
+                    )}
+                  </button>
+                  <div className="flex h-9 items-center justify-between gap-2 text-[13px] text-muted-foreground">
+                    <div className="min-w-0 flex-1 [&>button]:text-[13px]">
+                      <CategoryCell
+                        t={t}
+                        accounts={accounts}
+                        disabled={selecting}
+                        onPick={(id) => onCategorise(t, id)}
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      className="h-full max-w-1/2 truncate"
+                      onClick={() => onOpen(t)}
+                    >
+                      {t.status === "pending" && "Pending · "}
+                      {showAccount
+                        ? t.accountName
+                        : showBalance && t.balance !== undefined && currency
+                          ? formatMoney(t.balance, currency)
+                          : formatDate(t.date)}
+                    </button>
+                  </div>
+                </div>
+              </div>
             )
           })}
         </section>

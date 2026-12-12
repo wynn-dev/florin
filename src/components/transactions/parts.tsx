@@ -66,9 +66,9 @@ export function takesCategory(
   accounts: Map<number, Account>
 ): boolean {
   const own = accounts.get(t.accountId)
-  if (own && !own.onBudget) return false
+  if (!own?.onBudget) return false
   if (!t.transferAccountId) return true
-  return !accounts.get(t.transferAccountId)?.onBudget
+  return accounts.get(t.transferAccountId)?.onBudget === false
 }
 
 /** The category cell: the inline picker ("Categorise" when empty), or the transfer's other account. */
@@ -76,9 +76,11 @@ export function CategoryCell({
   t,
   accounts,
   onPick,
+  disabled,
 }: {
   t: Transaction
   accounts: Map<number, Account>
+  disabled?: boolean
   onPick: (categoryId: number) => void
 }) {
   if (!takesCategory(t, accounts) || (t.transferId && !t.categoryId)) {
@@ -87,6 +89,8 @@ export function CategoryCell({
   return (
     <CategoryPicker
       variant="inline"
+      inlineLabel={`Category for ${payeeText(t) || t.accountName}`}
+      disabled={disabled}
       value={t.categoryId ? { type: "category", id: t.categoryId } : null}
       onChange={(choice) => {
         if (choice.type === "category" && choice.id !== t.categoryId)
