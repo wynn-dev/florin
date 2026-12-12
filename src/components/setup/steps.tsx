@@ -7,7 +7,7 @@ import { ChevronRightIcon } from "lucide-react"
 import type { ReactNode } from "react"
 import type { CreatedMcpToken } from "@/shared/mcp"
 import type { SetupStatus, StarterCategories } from "@/shared/setup"
-import { openAccounts } from "@/components/app-sidebar"
+import { openAccounts } from "@/components/nav"
 import { Money } from "@/components/money"
 import { AddAccountForm } from "@/components/setup/add-account-form"
 import {

@@ -14,7 +14,7 @@ import {
 import { capitalise } from "@/components/settings/mcp"
 import { Aside, SettingsRow, SettingsSection } from "@/components/settings/row"
 import { UpdateRows } from "@/components/settings/updates"
-import { THEMES } from "@/components/app-sidebar"
+import { THEMES } from "@/components/nav"
 import { Button } from "@/components/ui/button"
 import {
   Command,

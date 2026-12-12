@@ -5,17 +5,21 @@
 //     <Figure label="Not planned yet" value={<Money …/>} size="display" />
 //     <Section title="Categories" action={<MoreLink to="/reports">Report</MoreLink>}>…</Section>
 //   </Page>
-import { Link } from "@tanstack/react-router"
+import { createLink } from "@tanstack/react-router"
 import { ArrowRightIcon } from "lucide-react"
-import type { ComponentProps, ReactNode } from "react"
+import { forwardRef } from "react"
+import type { ComponentPropsWithoutRef, ReactNode } from "react"
+import { FRAME } from "@/components/masthead"
 import { SiteHeader } from "@/components/site-header"
 import { cn } from "@/lib/utils"
 
 /**
  * A page inside the app shell: its header (title, optional dateline under it,
  * optional breadcrumb parent, actions at the right; on a phone also Search)
- * and its content, in a centred column ("read", the default) or the whole
- * width ("wide", for working lists), clear of the phone's bottom bar.
+ * and its content, clear of the phone's bottom bar. Header and content share
+ * the masthead's left edge; `width` only caps how far the content runs:
+ * "read" (the default) for pages of figures and charts, "wide" for working
+ * lists and tables, "narrow" for settings and forms.
  */
 export function Page({
   title,
@@ -28,27 +32,28 @@ export function Page({
   title: ReactNode
   /** One quiet line under the title: a period, "Synced 2 h ago". */
   dateline?: ReactNode
-  /** A breadcrumb before the title: "Home › Activity". */
+  /** A breadcrumb before the title: "‹ Accounts". */
   parent?: { label: string; to: string }
   /** At most one filled Button; the rest outline/ghost, extras in a ⋯ menu. */
   actions?: ReactNode
-  width?: "read" | "wide"
+  width?: "read" | "wide" | "narrow"
   children: ReactNode
 }) {
   return (
-    <div
-      className={cn(
-        "mx-auto flex w-full flex-1 flex-col",
-        width === "read" && "max-w-[76rem]"
-      )}
-    >
+    <div className={cn(FRAME, "flex flex-1 flex-col")}>
       <SiteHeader
         title={title}
         dateline={dateline}
         parent={parent}
         actions={actions}
       />
-      <div className="flex flex-1 flex-col gap-10 px-4 pt-2 pb-[calc(5.5rem+env(safe-area-inset-bottom))] md:gap-12 md:px-8 md:pt-4 md:pb-12">
+      <div
+        className={cn(
+          "flex w-full flex-1 flex-col gap-10 pt-2 pb-[calc(5.5rem+env(safe-area-inset-bottom))] md:gap-12 md:pt-4 md:pb-16",
+          width === "read" && "max-w-[76rem]",
+          width === "narrow" && "max-w-3xl"
+        )}
+      >
         {children}
       </div>
     </div>
@@ -115,14 +120,14 @@ export function Section({
 /**
  * A named number: a kicker label over the value, and an optional line under
  * it. `display` is the page's one hero; `figure` a secondary number; `body` a
- * number in a list of facts. With `link`, the value follows to its entries.
+ * number in a list of facts. To make the number lead to its entries, pass a
+ * DrillLink as the value: value={<DrillLink to="/transactions" search={…}>…}.
  */
 export function Figure({
   label,
   value,
   sub,
   size = "figure",
-  link,
   align = "start",
   className,
 }: {
@@ -130,8 +135,6 @@ export function Figure({
   value: ReactNode
   sub?: ReactNode
   size?: "display" | "figure" | "body"
-  /** Where the number leads: the Link props of its entries. */
-  link?: ComponentProps<typeof Link>
   align?: "start" | "end"
   className?: string
 }) {
@@ -150,13 +153,7 @@ export function Figure({
       )}
     >
       {label && <div className="text-kicker">{label}</div>}
-      {link ? (
-        <Link {...link} className={cn(valueClass, "w-fit drill")}>
-          {value}
-        </Link>
-      ) : (
-        <div className={valueClass}>{value}</div>
-      )}
+      <div className={valueClass}>{value}</div>
       {sub && <div className="text-[13px] text-muted-foreground">{sub}</div>}
     </div>
   )
@@ -213,46 +210,52 @@ export function Meter({
 }
 
 /**
- * The one way to say "see the rest": quiet text with an arrow, leading to the
- * entries, report or page behind what's shown. Same props as Link.
+ * A number that leads to its entries: quiet until pointed at or focused,
+ * then a dotted underline. A typed Link: <DrillLink to search>…</DrillLink>.
  */
-export function MoreLink({
-  children,
-  className,
-  ...props
-}: ComponentProps<typeof Link> & { children: ReactNode; className?: string }) {
-  return (
-    <Link
-      {...props}
-      className={cn(
-        "group/more inline-flex items-center gap-1 rounded-sm text-[13px] whitespace-nowrap text-muted-foreground transition-colors hover:text-foreground focus-visible:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
-        className
-      )}
-    >
-      {children}
-      <ArrowRightIcon className="size-3.5 transition-transform group-hover/more:translate-x-0.5" />
-    </Link>
+export const DrillLink = createLink(
+  forwardRef<HTMLAnchorElement, ComponentPropsWithoutRef<"a">>(
+    function DrillAnchor({ className, ...props }, ref) {
+      return <a ref={ref} {...props} className={cn("drill", className)} />
+    }
   )
-}
+)
 
 /**
- * A row of facts: label at the left, value (usually Money) at the right, on a
- * hairline. Pass `link` to make the whole row follow to its entries.
+ * The one way to say "see the rest": quiet text with an arrow, leading to the
+ * entries, report or page behind what's shown. A typed Link.
  */
-export function FactRow({
-  label,
-  value,
-  meta,
-  link,
-  className,
-}: {
+export const MoreLink = createLink(
+  forwardRef<HTMLAnchorElement, ComponentPropsWithoutRef<"a">>(
+    function MoreAnchor({ className, children, ...props }, ref) {
+      return (
+        <a
+          ref={ref}
+          {...props}
+          className={cn(
+            "group/more inline-flex items-center gap-1 rounded-sm text-[13px] whitespace-nowrap text-muted-foreground transition-colors hover:text-foreground focus-visible:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
+            className
+          )}
+        >
+          {children}
+          <ArrowRightIcon className="size-3.5 transition-transform group-hover/more:translate-x-0.5" />
+        </a>
+      )
+    }
+  )
+)
+
+type FactProps = {
   label: ReactNode
   value: ReactNode
   meta?: ReactNode
-  link?: ComponentProps<typeof Link>
-  className?: string
-}) {
-  const inner = (
+}
+
+const factBase =
+  "flex min-h-11 items-center gap-3 border-b border-rule text-sm md:min-h-10"
+
+function FactInner({ label, value, meta }: FactProps) {
+  return (
     <>
       <span className="min-w-0 flex-1 truncate">{label}</span>
       {meta && (
@@ -263,20 +266,38 @@ export function FactRow({
       <span className="shrink-0 text-right tabular-nums">{value}</span>
     </>
   )
-  const base =
-    "flex min-h-11 items-center gap-3 border-b border-rule text-sm md:min-h-10"
-  return link ? (
-    <Link
-      {...link}
-      className={cn(
-        base,
-        "transition-colors hover:bg-accent/60 focus-visible:bg-accent focus-visible:outline-none",
-        className
-      )}
-    >
-      {inner}
-    </Link>
-  ) : (
-    <div className={cn(base, className)}>{inner}</div>
+}
+
+/** A row of facts: label at the left, value (usually Money) at the right. */
+export function FactRow({
+  className,
+  ...fact
+}: FactProps & { className?: string }) {
+  return (
+    <div className={cn(factBase, className)}>
+      <FactInner {...fact} />
+    </div>
   )
 }
+
+/** A FactRow that leads somewhere as a whole: <FactRowLink to search label value />. */
+export const FactRowLink = createLink(
+  forwardRef<
+    HTMLAnchorElement,
+    Omit<ComponentPropsWithoutRef<"a">, "children"> & FactProps
+  >(function FactRowAnchor({ className, label, value, meta, ...props }, ref) {
+    return (
+      <a
+        ref={ref}
+        {...props}
+        className={cn(
+          factBase,
+          "transition-colors hover:bg-accent/60 focus-visible:bg-accent focus-visible:outline-none",
+          className
+        )}
+      >
+        <FactInner label={label} value={value} meta={meta} />
+      </a>
+    )
+  })
+)
