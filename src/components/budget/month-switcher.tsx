@@ -9,7 +9,6 @@ import {
   formatMonthShort,
 } from "@/lib/format"
 import { Button } from "@/components/ui/button"
-import { ButtonGroup } from "@/components/ui/button-group"
 import {
   Popover,
   PopoverContent,
@@ -29,11 +28,17 @@ export function MonthSwitcher({
   const now = currentMonth()
 
   return (
-    <div className={cn("flex items-center gap-2", className)}>
-      <ButtonGroup>
-        <Button variant="outline" size="icon" asChild>
+    <div className={cn("flex flex-wrap items-center gap-1", className)}>
+      <div className="-ml-2 flex items-center md:ml-0">
+        <Button
+          variant="ghost"
+          size="icon-lg"
+          className="size-10 text-muted-foreground md:size-7"
+          asChild
+        >
           <Link
             to="/budget/$month"
+            search={true}
             params={{ month: addMonths(month, -1) }}
             aria-label="Previous month"
           >
@@ -49,8 +54,8 @@ export function MonthSwitcher({
         >
           <PopoverTrigger asChild>
             <Button
-              variant="outline"
-              className="min-w-36 justify-center font-medium tabular-nums"
+              variant="ghost"
+              className="h-10 px-1 text-base font-medium text-foreground tabular-nums md:h-7 md:text-[13px]"
             >
               {formatMonth(month)}
             </Button>
@@ -84,7 +89,7 @@ export function MonthSwitcher({
                     variant={m === month ? "default" : "ghost"}
                     size="sm"
                     className={cn(
-                      "h-8",
+                      "h-9",
                       m === now &&
                         m !== month &&
                         "font-semibold underline underline-offset-4"
@@ -93,6 +98,7 @@ export function MonthSwitcher({
                   >
                     <Link
                       to="/budget/$month"
+                      search={true}
                       params={{ month: m }}
                       onClick={() => setOpen(false)}
                     >
@@ -104,19 +110,29 @@ export function MonthSwitcher({
             </div>
           </PopoverContent>
         </Popover>
-        <Button variant="outline" size="icon" asChild>
+        <Button
+          variant="ghost"
+          size="icon-lg"
+          className="size-10 text-muted-foreground md:size-7"
+          asChild
+        >
           <Link
             to="/budget/$month"
+            search={true}
             params={{ month: addMonths(month, 1) }}
             aria-label="Next month"
           >
             <ChevronRightIcon />
           </Link>
         </Button>
-      </ButtonGroup>
+      </div>
       {month !== now && (
-        <Button variant="ghost" asChild>
-          <Link to="/budget/$month" params={{ month: now }}>
+        <Button
+          variant="ghost"
+          className="px-1 text-xs text-muted-foreground"
+          asChild
+        >
+          <Link to="/budget/$month" search={true} params={{ month: now }}>
             This month
           </Link>
         </Button>

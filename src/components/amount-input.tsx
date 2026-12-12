@@ -1,4 +1,5 @@
 import { useState } from "react"
+import type { ComponentProps } from "react"
 import { cn } from "@/lib/utils"
 import { currencySymbol, formatAmountInput, parseAmount } from "@/lib/format"
 import {
@@ -57,7 +58,9 @@ export function AmountInput({
   // `shown` is the last value this field emitted or received. A different
   // value comes from outside (a form reset, another record): show it.
   const [shown, setShown] = useState(value)
-  if (value !== shown) {
+  const [shownCurrency, setShownCurrency] = useState(currency)
+  if (value !== shown || shownCurrency !== currency) {
+    setShownCurrency(currency)
     setShown(value)
     setText(value === null ? "" : formatAmountInput(value, currency))
     if (value) setDirection(value < 0 ? "outflow" : "inflow")
@@ -73,7 +76,10 @@ export function AmountInput({
   }
 
   return (
-    <InputGroup data-disabled={disabled} className={cn("h-9", className)}>
+    <InputGroup
+      data-disabled={disabled}
+      className={cn("h-11 md:h-10", className)}
+    >
       <InputGroupAddon align="inline-start" className="py-0 pl-1">
         <ToggleGroup
           type="single"
@@ -93,7 +99,7 @@ export function AmountInput({
             <ToggleGroupItem
               key={side}
               value={side}
-              className="h-6 rounded-[5px]! px-2 text-xs text-muted-foreground hover:bg-transparent data-[state=on]:bg-background data-[state=on]:text-foreground data-[state=on]:shadow-xs data-[state=on]:hover:bg-background"
+              className="h-8 rounded-md! text-xs text-muted-foreground hover:bg-transparent data-[state=on]:bg-background data-[state=on]:text-foreground data-[state=on]:shadow-xs data-[state=on]:hover:bg-background md:h-7"
             >
               {side === "outflow" ? "Outflow" : "Inflow"}
             </ToggleGroupItem>
@@ -120,10 +126,35 @@ export function AmountInput({
           if (parsed !== null) setText(formatAmountInput(parsed, currency))
           onBlur?.()
         }}
-        className="text-right tabular-nums"
+        className="text-right font-medium tabular-nums md:text-base"
       />
       <InputGroupAddon align="inline-end">
-        <InputGroupText>{currencySymbol(currency)}</InputGroupText>
+        <InputGroupText title={currency}>
+          {currencySymbol(currency)}
+        </InputGroupText>
+      </InputGroupAddon>
+    </InputGroup>
+  )
+}
+
+/** A plan has no transaction direction. Keep raw text while editing; the
+ * caller decides whether a blank, zero or negative amount is appropriate. */
+export function PlanInput({
+  currency,
+  ...props
+}: ComponentProps<"input"> & { currency: string }) {
+  return (
+    <InputGroup className="h-11">
+      <InputGroupInput
+        inputMode="decimal"
+        autoComplete="off"
+        placeholder={formatAmountInput(0, currency)}
+        onFocus={(e) => e.currentTarget.select()}
+        className="text-right font-medium tabular-nums md:text-lg"
+        {...props}
+      />
+      <InputGroupAddon align="inline-end" className="pr-3">
+        {currency}
       </InputGroupAddon>
     </InputGroup>
   )
