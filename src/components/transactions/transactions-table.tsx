@@ -48,7 +48,8 @@ import {
   useLinkTransfer,
   useUpdateTransactions,
 } from "./queries"
-import { hasFilters, toFilter } from "./search"
+import { olderThanPage, scopeAmount } from "./ledger"
+import { dateLabel, hasFilters, scopes, toFilter } from "./search"
 import { TransactionSheet } from "./transaction-sheet"
 import { linkProblem } from "@/shared/transfers"
 import type { Account, Transaction } from "@/shared/types"
@@ -123,7 +124,7 @@ export function TransactionsTable({
   const [queue, setQueue] = useState<Transaction[] | null>(null)
   const [deleting, setDeleting] = useState<Transaction[] | null>(null)
   const [selected, setSelected] = useState<Set<number>>(() => new Set())
-  const filterKey = JSON.stringify(filter)
+  const filterKey = JSON.stringify([filter, search.open])
   const [selectionKey, setSelectionKey] = useState(filterKey)
   if (filterKey !== selectionKey) {
     setSelectionKey(filterKey)
@@ -163,6 +164,56 @@ export function TransactionsTable({
   const loadMore = () => {
     if (more) void list.fetchNextPage()
   }
+  // A palette result or Activity entry can be many pages back. Only open a
+  // row actually in this query, and never turn a link into a bulk selection.
+  const target =
+    search.open && !editing ? rows.find((t) => t.id === search.open) : undefined
+  const lookup = useQuery(
+    transactionQueries.linked(
+      !editing && !target && list.hasNextPage ? search.open : undefined
+    )
+  )
+  const tail = rows.at(-1)
+  const seeking = lookup.data && tail && olderThanPage(lookup.data, tail)
+  useEffect(() => {
+    if (
+      !search.open ||
+      editing ||
+      !list.data ||
+      list.isFetching ||
+      list.isError ||
+      !accountList.data ||
+      !categories.data
+    )
+      return
+    if (target) {
+      setEditing(target)
+    } else if (list.hasNextPage && lookup.isPending) {
+      return
+    } else if (list.hasNextPage && seeking) {
+      void list.fetchNextPage()
+    } else {
+      toast.error(
+        lookup.error?.message ?? "This entry is no longer in these results."
+      )
+      setSearch({ ...search, open: undefined })
+    }
+  }, [
+    search,
+    editing,
+    list.data,
+    list.isFetching,
+    list.isError,
+    list.hasNextPage,
+    list.fetchNextPage,
+    accountList.data,
+    categories.data,
+    target,
+    lookup.isPending,
+    lookup.error,
+    seeking,
+    setSearch,
+  ])
   const pending = search.uncategorized
     ? rows.filter((t) => t.categoryId === null && takesCategory(t, accounts))
     : []
@@ -171,6 +222,7 @@ export function TransactionsTable({
   const summary = search.uncategorized ? list.data?.pages[0] : last
   const count = summary?.total ?? 0
   const sums = summary?.sums ?? []
+  const scope = search.scope
   const problem = [list, accountList, categories].find((q) => q.isError)
   const selecting = picked.length > 0
   const showBalance =
@@ -183,6 +235,7 @@ export function TransactionsTable({
   const rowProps = {
     rows,
     accounts,
+    linkedId: search.open ? (editing?.id ?? search.open) : undefined,
     showBalance,
     showAccount,
     selected,
@@ -267,20 +320,22 @@ export function TransactionsTable({
             )}
             {list.isFetching && <Spinner className="size-3" />}
           </div>
-          <div className="flex flex-wrap items-baseline gap-x-3 text-muted-foreground">
-            {sums.length > 0 && <span className="text-kicker">Net</span>}
-            {sums.map((s) => (
-              <Money
-                key={s.currency}
-                cents={s.amount}
-                currency={s.currency}
-                signed
-                className="font-medium text-foreground md:text-figure"
-              />
-            ))}
-          </div>
+          {!scope && (
+            <div className="flex flex-wrap items-baseline gap-x-3 text-muted-foreground">
+              {sums.length > 0 && <span className="text-kicker">Net</span>}
+              {sums.map((s) => (
+                <Money
+                  key={s.currency}
+                  cents={s.amount}
+                  currency={s.currency}
+                  signed
+                  className="font-medium text-foreground md:text-figure"
+                />
+              ))}
+            </div>
+          )}
         </div>
-        <div inert={busy} aria-busy={busy}>
+        <div inert={busy || !!(search.open && !editing)} aria-busy={busy}>
           {compact ? (
             <PhoneList {...rowProps} />
           ) : (
@@ -303,6 +358,59 @@ export function TransactionsTable({
   }
   return (
     <div ref={ledger} className="flex min-w-0 flex-col gap-3">
+      {scope && (
+        <div className="flex min-h-9 flex-wrap items-center gap-x-2 gap-y-1 text-sm">
+          <button
+            type="button"
+            className="flex items-center gap-1 text-title text-ink hover:underline"
+            aria-label={`Remove ${scopes[scope]} scope`}
+            onClick={() => setSearch({ ...search, scope: undefined })}
+          >
+            {scopes[scope]} <XIcon className="size-3" />
+          </button>
+          {search.categoryIds && (
+            <span className="min-w-0 truncate">
+              ·{" "}
+              {search.categoryIds
+                .map(
+                  (id) =>
+                    categories.data
+                      ?.flatMap((g) => g.categories)
+                      .find((c) => c.id === id)?.name ?? `#${id}`
+                )
+                .join(", ")}
+            </span>
+          )}
+          {search.uncategorized && <span>· Uncategorised</span>}
+          {scopedTo && (
+            <span className="truncate">· {accounts.get(scopedTo)?.name}</span>
+          )}
+          {search.accountIds && (
+            <span>· {search.accountIds.length} accounts</span>
+          )}
+          {(search.from || search.to) && (
+            <span>· {dateLabel(search.from, search.to)}</span>
+          )}
+          {sums.map((s) => (
+            <span key={s.currency} className="whitespace-nowrap">
+              —{" "}
+              <Money
+                cents={scopeAmount(scope, s.amount)}
+                currency={s.currency}
+                className="text-figure"
+              />
+            </span>
+          ))}
+          <Button
+            size="sm"
+            variant="ghost"
+            className="text-muted-foreground"
+            onClick={() => setSearch({})}
+          >
+            Clear
+          </Button>
+        </div>
+      )}
       <TransactionFilters
         search={search}
         onChange={setSearch}
@@ -343,7 +451,11 @@ export function TransactionsTable({
       )}
       <TransactionSheet
         open={editing !== null}
-        onOpenChange={(open) => !open && setEditing(null)}
+        onOpenChange={(open) => {
+          if (open) return
+          if (search.open) setSearch({ ...search, open: undefined })
+          else setEditing(null)
+        }}
         transaction={editing}
         onNext={
           next && next.id !== editing?.transferId
@@ -389,6 +501,7 @@ function TableSkeleton() {
 }
 
 type RowProps = {
+  linkedId?: number
   rows: Transaction[]
   accounts: Map<number, Account>
   showAccount: boolean
@@ -404,6 +517,7 @@ type RowProps = {
 
 const ROW = 40
 function DesktopTable({
+  linkedId,
   rows,
   accounts,
   showAccount,
@@ -440,6 +554,11 @@ function DesktopTable({
     overscan: 16,
     scrollMargin: offset,
   })
+  const linkedIndex = linkedId ? rows.findIndex((t) => t.id === linkedId) : -1
+  useLayoutEffect(() => {
+    if (linkedIndex >= 0 && offset)
+      virtualizer.scrollToIndex(linkedIndex, { align: "center" })
+  }, [linkedIndex, offset, virtualizer])
   const items = virtualizer.getVirtualItems()
   const lastIndex = items.at(-1)?.index ?? 0
   useEffect(() => {
@@ -504,6 +623,7 @@ function DesktopTable({
             return (
               <tr
                 key={t.id}
+                aria-current={linkedId === t.id ? "true" : undefined}
                 data-selected={isSelected}
                 onClick={(e) => {
                   const el = e.target as HTMLElement
@@ -516,6 +636,7 @@ function DesktopTable({
                 }}
                 className={cn(
                   "group h-10 cursor-pointer hover:bg-muted/60 data-[selected=true]:bg-ink/8",
+                  linkedId === t.id && "bg-ink/10",
                   first && "[&>td]:shadow-[inset_0_1px_0_var(--rule)]",
                   dimCategorised &&
                     t.categoryId !== null &&
@@ -796,6 +917,7 @@ function BulkBar({
 
 /** The phone list: days under sticky headings, payee over category, amount at the right. */
 function PhoneList({
+  linkedId,
   rows,
   accounts,
   loadMore,
@@ -808,6 +930,10 @@ function PhoneList({
   dimCategorised,
 }: RowProps) {
   const selecting = rows.some((t) => selected.has(t.id))
+  const linkedRow = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    linkedRow.current?.scrollIntoView({ block: "center" })
+  }, [linkedId, rows.length])
   const sentinel = useRef<HTMLDivElement>(null)
   useEffect(() => {
     const el = sentinel.current
@@ -839,8 +965,11 @@ function PhoneList({
             return (
               <div
                 key={t.id}
+                ref={linkedId === t.id ? linkedRow : undefined}
+                aria-current={linkedId === t.id ? "true" : undefined}
                 className={cn(
                   "flex items-center gap-2 py-1 text-sm",
+                  linkedId === t.id && "bg-ink/10",
                   selected.has(t.id) && "bg-ink/8",
                   dimCategorised &&
                     t.categoryId !== null &&

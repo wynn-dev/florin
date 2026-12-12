@@ -62,7 +62,11 @@ function Transactions() {
       <TransactionsTable
         search={search}
         onSearchChange={(next) =>
-          void navigate({ search: next, replace: true })
+          void navigate({
+            search: next,
+            replace: true,
+            resetScroll: !search.open,
+          })
         }
         onAdd={() => setAdding(true)}
         onImport={() => setImporting(true)}

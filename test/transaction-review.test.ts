@@ -1,8 +1,13 @@
 import { beforeAll, expect, test } from "vitest"
 import { useTempHome } from "./setup"
 import * as data from "@/server/data"
-import { nextOffset } from "@/components/transactions/ledger"
 import {
+  nextOffset,
+  olderThanPage,
+  scopeAmount,
+} from "@/components/transactions/ledger"
+import {
+  hasFilters,
   toFilter,
   validateTransactionSearch,
 } from "@/components/transactions/search"
@@ -180,4 +185,30 @@ test("inclusive days, pending rows, income corrections and zero-net refunds keep
     data.listTransactions({ ...month, scope: "spending", status: "pending" })
       .total
   ).toBe(1)
+})
+
+test("open is an editor destination, never a filter, and respects the ledger order", () => {
+  const link = validateTransactionSearch({
+    open: "312",
+    change: 8,
+    search: "Steam",
+  })
+  expect(link.open).toBe(312)
+  expect(toFilter(link)).toMatchObject({ change: 8, search: "Steam" })
+  expect(toFilter(link)).not.toHaveProperty("open")
+  expect(hasFilters({ open: 312 })).toBe(false)
+  expect(validateTransactionSearch({ open: -1 }).open).toBeUndefined()
+  expect(validateTransactionSearch({ open: true }).open).toBeUndefined()
+  const last = { date: "2026-03-10", id: 300 }
+  expect(olderThanPage({ date: "2026-03-10", id: 299 }, last)).toBe(true)
+  expect(olderThanPage({ date: "2026-03-10", id: 301 }, last)).toBe(false)
+  expect(olderThanPage({ date: "2026-03-09", id: 700 }, last)).toBe(true)
+})
+
+test("the scope line reads like the source report, including net refunds", () => {
+  expect(scopeAmount("budget", -4200)).toBe(4200)
+  expect(scopeAmount("spending", 800)).toBe(-800)
+  expect(scopeAmount("goal", 0)).toBe(0)
+  expect(scopeAmount("income", -300)).toBe(-300)
+  expect(scopeAmount("cash", -300)).toBe(-300)
 })

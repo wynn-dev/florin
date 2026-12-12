@@ -28,7 +28,7 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover"
-import { dateLabel, datePresets, hasFilters, scopes } from "./search"
+import { dateLabel, datePresets, hasFilters } from "./search"
 import { transactionQueries } from "./queries"
 import type { ReactNode } from "react"
 import type { DateRange } from "react-day-picker"
@@ -83,11 +83,6 @@ export function TransactionFilters({
         </Button>
       )}
       <div className="order-2 flex w-full flex-wrap items-center gap-x-1 gap-y-1 md:contents">
-        {search.scope && (
-          <Chip onRemove={() => set({ scope: undefined })}>
-            {scopes[search.scope]}
-          </Chip>
-        )}
         {accountId === undefined && (
           <WithClear
             active={!!search.accountId || !!search.accountIds}
@@ -139,7 +134,7 @@ export function TransactionFilters({
             onRemove={() => set({ change: undefined })}
           />
         )}
-        {hasFilters(search, accountId !== undefined) && (
+        {!search.scope && hasFilters(search, accountId !== undefined) && (
           <Button
             variant="ghost"
             className="px-2 font-normal text-muted-foreground"

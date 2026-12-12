@@ -18,6 +18,8 @@ export const scopes = {
 } as const satisfies Record<TransactionScope, string>
 
 export type TransactionSearch = {
+  /** Open the matching row without restricting the ledger or bulk-selecting it. */
+  open?: number
   scope?: TransactionScope
   accountIds?: number[]
   search?: string
@@ -82,12 +84,17 @@ export function validateTransactionSearch(
         ? true
         : undefined,
     change: positiveInt(raw.change),
+    open:
+      typeof raw.open === "number" || typeof raw.open === "string"
+        ? positiveInt(raw.open)
+        : undefined,
   }
 }
 
 export function hasFilters(search: TransactionSearch, scoped = false): boolean {
   return Object.entries(search).some(
-    ([key, value]) => value !== undefined && !(scoped && key === "accountId")
+    ([key, value]) =>
+      value !== undefined && key !== "open" && !(scoped && key === "accountId")
   )
 }
 

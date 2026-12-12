@@ -52,6 +52,14 @@ export const transactionQueries = {
       getNextPageParam: (last, pages, offset) =>
         nextOffset(last, pages, offset, filter.uncategorized),
     }),
+  // Check a deep link beyond the loaded page before walking back through history.
+  linked: (id: number | undefined) =>
+    queryOptions({
+      queryKey: ["transactions", "linked", id],
+      queryFn: () => api<Transaction>(`/transactions/${id}`),
+      enabled: id !== undefined,
+      retry: false,
+    }),
   /** How many on-budget transactions still need a category. */
   uncategorized: (accountId?: number) =>
     queryOptions({
