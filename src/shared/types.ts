@@ -35,6 +35,7 @@ export type Change = {
     | "fx rate"
     | "mcp token"
     | "rule"
+    | "subscription"
   entityId: number | null
   /** One readable line, e.g. "Added −€42.50 at Lidl to Current account". */
   summary: string
