@@ -5,7 +5,11 @@
 //   useCommand("new-transaction", () => setSheetOpen(true))
 import { useEffect, useRef } from "react"
 
-export type CommandName = "new-transaction" | "import-csv"
+export type CommandName =
+  | "new-transaction"
+  | "import-csv"
+  /** Focus the page's own search field ("/" anywhere). */
+  | "focus-search"
 
 /** How long a command waits for its page to mount before it is dropped. */
 const WAIT_MS = 3_000
@@ -36,4 +40,24 @@ export function useCommand(name: CommandName, handler: () => void): void {
       if (handlers.get(name) === run) handlers.delete(name)
     }
   }, [name])
+}
+
+// The palette is one per app; anything (the phone header's Search, the
+// sidebar's find field) opens it through here.
+const paletteListeners = new Set<(query?: string) => void>()
+
+/** Opens the command palette, optionally with a query typed in. */
+export function openPalette(query?: string): void {
+  for (const listener of paletteListeners) listener(query)
+}
+
+/** Subscribes the palette to openPalette; returns the unsubscribe. */
+export function onOpenPalette(listener: (query?: string) => void): () => void {
+  paletteListeners.add(listener)
+  return () => paletteListeners.delete(listener)
+}
+
+/** Whether a command has a handler mounted right now. */
+export function hasCommand(name: CommandName): boolean {
+  return handlers.has(name)
 }
