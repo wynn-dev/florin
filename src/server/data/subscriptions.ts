@@ -318,11 +318,11 @@ export function updateSubscription(
     )
       return project(old, date, match)
     // A charge already in when the person picks the next renewal doesn't
-    // pay it; a later early one does.
+    // pay it; one that arrives later does, even dated the same day.
     const settledThrough =
       patch.anchor === undefined
         ? old.settledThrough
-        : [date, shift(values.anchor, -1)].sort()[0]
+        : (match?.charges[0]?.date ?? null)
     tx.update(subscriptions)
       .set({ ...values, settledThrough })
       .where(where)

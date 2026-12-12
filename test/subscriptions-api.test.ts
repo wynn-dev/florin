@@ -623,3 +623,47 @@ describe("one rule run moving a payee's charges on and others onto it", () => {
     ])
   })
 })
+
+describe("picking the next renewal on the day an early charge posts", () => {
+  function setUp() {
+    vi.setSystemTime(new Date("2026-01-10T12:00:00Z"))
+    const add = history()
+    add("Music", -999, ["2025-11-03", "2025-12-03", "2026-01-03"])
+    const music = track()
+    expect(music.nextRenewal).toBe("2026-02-03")
+    vi.setSystemTime(new Date("2026-02-03T08:00:00Z"))
+    return { add, music }
+  }
+
+  function expectNext(next: string) {
+    for (const day of ["2026-02-03", "2026-02-04"]) {
+      vi.setSystemTime(new Date(`${day}T18:00:00Z`))
+      expect(data.getSubscriptions().subscriptions[0]).toMatchObject({
+        nextRenewal: next,
+        charges: [{ date: "2026-02-03" }, {}, {}],
+      })
+    }
+  }
+
+  describe("picked before the charge arrives", () => {
+    useTempHome()
+
+    test("counts the charge as paying it", () => {
+      const { add, music } = setUp()
+      data.updateSubscription("person", music.id, { anchor: "2026-02-04" })
+      add("Music", -999, ["2026-02-03"])
+      expectNext("2026-03-04")
+    })
+  })
+
+  describe("picked after the charge arrived", () => {
+    useTempHome()
+
+    test("keeps the picked date", () => {
+      const { add, music } = setUp()
+      add("Music", -999, ["2026-02-03"])
+      data.updateSubscription("person", music.id, { anchor: "2026-02-04" })
+      expectNext("2026-02-04")
+    })
+  })
+})
