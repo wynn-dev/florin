@@ -1,4 +1,4 @@
-import { nextRenewal, renewalAt } from "../shared/recurrence"
+import { renewalAt } from "../shared/recurrence"
 import {
   cadences,
   type Cadence,
@@ -87,13 +87,11 @@ export function suggestSubscriptions(
         continue
       const match = schedule(run, cadence)
       if (!match || match.next < today) continue
-      // A shorter next month must not reset the 31st to the 28th. Only offer
-      // that anchor once today's already-posted charge is behind us.
+      // A shorter next month must not reset the 31st to the 28th. Keep the
+      // observed anchor and today's evidence so the server can skip paid dates.
       const clamped =
         cadence !== "weekly" && match.next.slice(8) !== match.anchor.slice(8)
       const anchor = clamped ? match.anchor : match.next
-      if (clamped && nextRenewal(anchor, cadence, today) !== match.next)
-        continue
       suggestions.set(key, {
         key,
         name: payeeName,
