@@ -155,6 +155,14 @@ export function CommandPalette() {
 
   const showMatches = term.length >= 2 && (matches.data?.items.length ?? 0) > 0
 
+  // Entries arrive after the pages and actions have matched; when they do,
+  // the newest is what Enter opens, as it would be had they come first.
+  const [selected, setSelected] = useState("")
+  const firstEntry = showMatches ? matches.data!.items[0].id : null
+  useEffect(() => {
+    if (firstEntry !== null) setSelected(`${search} transaction ${firstEntry}`)
+  }, [firstEntry, search])
+
   const shortcut = (keys: string) => (
     <CommandShortcut className="hidden font-sans tracking-normal md:inline">
       {keys}
@@ -178,6 +186,8 @@ export function CommandPalette() {
         description="Find an entry, go to a page or start an action"
       >
         <Command
+          value={selected}
+          onValueChange={setSelected}
           className={cn(
             "rounded-none! p-0 max-sm:h-dvh",
             // The field: large and bare, on a hairline.
