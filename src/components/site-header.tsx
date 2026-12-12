@@ -9,7 +9,7 @@ import { openPalette } from "@/lib/commands"
  * The top of every page: the serif title (after its breadcrumb parent), a
  * quiet dateline under it, and the page's actions at the right. On a phone
  * also Search, which opens the palette full-screen, and on Home the ⋯ menu.
- * There is no sidebar toggle: ⌘B, or the sidebar's edge.
+ * On desktop the masthead above carries navigation, Find and the ⋯ menu.
  */
 export function SiteHeader({
   title,
@@ -24,7 +24,7 @@ export function SiteHeader({
 }) {
   const pathname = useRouterState({ select: (s) => s.location.pathname })
   return (
-    <header className="flex shrink-0 items-end gap-3 px-4 pt-4 pb-3 md:px-8 md:pt-9 md:pb-4">
+    <header className="flex shrink-0 items-end gap-3 pt-4 pb-3 md:pt-8 md:pb-4">
       <div className="flex min-w-0 flex-1 flex-col gap-1">
         {parent && (
           <Link

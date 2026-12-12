@@ -3,7 +3,7 @@
 // theme. Search sits in every page's header (site-header.tsx).
 import { Link, useNavigate, useRouterState } from "@tanstack/react-router"
 import { EllipsisIcon } from "lucide-react"
-import { NAV, THEMES, isActive } from "@/components/app-sidebar"
+import { NAV, THEMES, isActive } from "@/components/nav"
 import {
   StatusDot,
   syncSummary,

@@ -6,7 +6,6 @@ import {
   createRootRouteWithContext,
 } from "@tanstack/react-router"
 import { createServerFn } from "@tanstack/react-start"
-import { getCookie } from "@tanstack/react-start/server"
 import type { QueryClient } from "@tanstack/react-query"
 import type { ReactNode } from "react"
 import { Toaster } from "@/components/ui/sonner"
@@ -19,8 +18,7 @@ import appCss from "../styles.css?url"
 /**
  * What the first render needs before any query runs: the locale every amount
  * and date is formatted in and the time zone "today" is in (the same on the
- * server and in the browser, so the server's HTML matches), and whether the
- * sidebar was left collapsed.
+ * server and in the browser, so the server's HTML matches).
  */
 const getPreferences = createServerFn({ method: "GET" }).handler(() => {
   const locale = getSettings().locale || "en-GB"
@@ -30,7 +28,6 @@ const getPreferences = createServerFn({ method: "GET" }).handler(() => {
   return {
     locale,
     timeZone,
-    sidebarOpen: getCookie("sidebar_state") !== "false",
   }
 })
 
