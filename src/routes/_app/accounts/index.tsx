@@ -1,14 +1,27 @@
 import { createFileRoute } from "@tanstack/react-router"
 import type { AddStep } from "@/components/accounts/add-account"
+import type { Group } from "@/components/accounts/accounts-list"
 import { queries } from "@/lib/api"
 import { AccountsList } from "@/components/accounts/accounts-list"
 
-const STEPS: AddStep[] = ["choose", "bank", "ibkr", "manual"]
+const STEPS: AddStep[] = [
+  "choose",
+  "bank",
+  "ibkr",
+  "manual",
+  "snaptrade",
+  "schwab",
+]
 
-/** ?add=choose|bank|ibkr|manual opens Add account at that step. */
 export const Route = createFileRoute("/_app/accounts/")({
-  validateSearch: (s: Record<string, unknown>): { add?: AddStep } => ({
+  validateSearch: (
+    s: Record<string, unknown>
+  ): { add?: AddStep; accountGroup?: Group } => ({
     add: STEPS.includes(s.add as AddStep) ? (s.add as AddStep) : undefined,
+    accountGroup:
+      s.accountGroup === "currency" || s.accountGroup === "budget"
+        ? s.accountGroup
+        : undefined,
   }),
   loader: ({ context }) =>
     Promise.all([
@@ -19,13 +32,23 @@ export const Route = createFileRoute("/_app/accounts/")({
 })
 
 function Accounts() {
-  const { add } = Route.useSearch()
+  const { add, accountGroup } = Route.useSearch()
   const navigate = Route.useNavigate()
   return (
     <AccountsList
+      group={accountGroup ?? "type"}
+      onGroupChange={(next) =>
+        void navigate({
+          search: { accountGroup: next === "type" ? undefined : next },
+          replace: true,
+        })
+      }
       add={add ?? null}
       onAddChange={(step) =>
-        void navigate({ search: { add: step ?? undefined }, replace: true })
+        void navigate({
+          search: { accountGroup, add: step ?? undefined },
+          replace: true,
+        })
       }
     />
   )

@@ -52,7 +52,7 @@ export const accountQueries = {
 /** The list's sections, in order, and the types in each. */
 export const SECTIONS: { title: string; types: AccountType[] }[] = [
   { title: "Cash", types: ["checking", "savings", "cash"] },
-  { title: "Credit", types: ["credit", "loan"] },
+  { title: "Liabilities", types: ["credit", "loan"] },
   { title: "Investments", types: ["investment"] },
 ]
 

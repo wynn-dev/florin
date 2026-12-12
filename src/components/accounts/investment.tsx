@@ -1,53 +1,17 @@
 import { useState } from "react"
-import { useQuery } from "@tanstack/react-query"
-import { accountQueries } from "./queries"
-import { ConnectionLine } from "./connection"
-import type { Account, AccountValue, AssetClass, Holding } from "@/shared/types"
+import { ChevronRightIcon } from "lucide-react"
+import { allocation } from "./presentation"
+import type { AccountValue, AssetClass, Holding } from "@/shared/types"
 import { cn } from "@/lib/utils"
-import { queries } from "@/lib/api"
 import {
-  addDays,
   currencyDigits,
   formatDate,
   formatMoney,
   formatPercent,
   formatQuantity,
-  today,
 } from "@/lib/format"
-import { AreaTrend, SegmentedBar } from "@/components/charts"
-import { usePullIbkr } from "@/components/connections/ibkr/use-ibkr"
-import { Money } from "@/components/money"
-import { TransactionsTable } from "@/components/transactions/transactions-table"
-import {
-  EmptyState,
-  QueryState,
-  SkeletonChart,
-  SkeletonRows,
-} from "@/components/states"
-import { Button } from "@/components/ui/button"
-import { Spinner } from "@/components/ui/spinner"
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
-import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from "@/components/ui/tooltip"
+import { EmptyState } from "@/components/states"
 
-const RANGES = ["1M", "3M", "YTD", "1Y", "All"] as const
-type Range = (typeof RANGES)[number]
-
-/** The first date a range covers, counting back from today. */
-function rangeStart(range: Range, now = today()): string {
-  if (range === "All") return "0000-01-01"
-  if (range === "YTD") return `${now.slice(0, 4)}-01-01`
-  const months = { "1M": 1, "3M": 3, "1Y": 12 }[range]
-  const d = new Date(`${now}T00:00:00Z`)
-  d.setUTCMonth(d.getUTCMonth() - months)
-  return addDays(d.toISOString().slice(0, 10), 0)
-}
-
-/** The allocation bar's asset classes, in their fixed colour order. */
 const CLASSES: [AssetClass, string][] = [
   ["stock", "Stocks"],
   ["etf", "ETFs"],
@@ -56,330 +20,266 @@ const CLASSES: [AssetClass, string][] = [
   ["other", "Other"],
 ]
 
-/** A price or cash amount in major units (12.5) as minor units for formatMoney. */
-function minor(amount: number, currency: string): number {
-  return Math.round(amount * 10 ** currencyDigits(currency))
+function price(amount: number, currency: string) {
+  return formatMoney(
+    Math.round(amount * 10 ** currencyDigits(currency)),
+    currency
+  )
 }
 
-export function InvestmentAccount({ account }: { account: Account }) {
-  const values = useQuery(accountQueries.values(account.id))
-  const holdings = useQuery(accountQueries.holdings(account.id))
-  const currency = useQuery(queries.settings()).data?.currency
-  const [range, setRange] = useState<Range>("1Y")
-
-  if (values.data?.length === 0 && account.provider === "ibkr")
-    return <WaitingForReport />
-
-  const all = values.data ?? []
-  const start = rangeStart(range)
-  const shown = all.filter((v) => v.date >= start)
-  const first = shown.at(0)
-  const last = all.at(-1)
-  const change = first && last ? last.value - first.value : 0
-  const changeShare = first?.value ? change / first.value : 0
-  const daily = range === "1M" || range === "3M"
-  const foreign = currency && account.currency !== currency
-  const connector =
-    account.provider === "ibkr" || account.provider === "snaptrade"
-
+/** Filter by asset class without changing the denominator of the weights. */
+export function Holdings({
+  rows,
+  currency,
+  valuation,
+}: {
+  rows: Holding[]
+  currency: string
+  valuation?: AccountValue
+}) {
+  const [filter, setFilter] = useState<AssetClass>()
+  if (!rows.length) return <EmptyState title="No holdings reported" />
+  const { total, asOf, weight } = allocation(rows)
+  const classes = CLASSES.flatMap(([key, label]) => {
+    const group = rows.filter((h) => h.assetClass === key)
+    return group.length
+      ? [{ key, label, value: group.reduce((sum, h) => sum + h.value, 0) }]
+      : []
+  })
+  const active =
+    asOf && classes.length > 1
+      ? classes.find((c) => c.key === filter)
+      : undefined
+  const shown = rows
+    .filter((h) => !active || h.assetClass === active.key)
+    .sort(
+      (a, b) =>
+        Number(a.assetClass === "cash") - Number(b.assetClass === "cash") ||
+        b.value - a.value
+    )
+  const pnl = rows.some((h) => h.unrealizedPnl !== null)
+  const columns = cn(
+    "grid grid-cols-[minmax(0,1fr)_auto_4rem] items-center gap-x-3 tabular-nums",
+    pnl
+      ? "@3xl:grid-cols-[minmax(0,1fr)_5.5rem_7rem_8rem_9rem_4rem]"
+      : "@3xl:grid-cols-[minmax(0,1fr)_5.5rem_7rem_8rem_4rem]"
+  )
   return (
-    <div className="flex flex-col gap-8">
-      <div className="flex flex-col gap-1">
-        <div className="flex flex-wrap items-baseline gap-x-3">
-          <span className="text-4xl font-semibold tracking-tight">
-            {formatMoney(account.balance, account.currency)}
-          </span>
-          {foreign && account.budgetBalance !== null && (
-            <span className="text-lg text-muted-foreground">
-              ≈ {formatMoney(account.budgetBalance, currency, { whole: true })}
-            </span>
-          )}
-        </div>
-        <p className="flex flex-wrap items-center gap-x-1.5 text-sm text-muted-foreground">
-          {first && (
-            <>
-              <Money
-                cents={change}
-                currency={account.currency}
-                signed
-                className={change < 0 ? "text-foreground" : undefined}
-              />
-              <span className="tabular-nums">
-                ({formatPercent(changeShare, { signed: true, digits: 1 })})
-              </span>
-              <span>{rangeLabel(range)}</span>
-              <span aria-hidden>·</span>
-            </>
-          )}
-          {last && (
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <span>as of {formatDate(last.date)}</span>
-              </TooltipTrigger>
-              <TooltipContent>
-                Values are end of day, as of the last report
-              </TooltipContent>
-            </Tooltip>
-          )}
-          {!connector && (
-            <>
-              <span aria-hidden>·</span>
-              <ConnectionLine account={account} className="inline" />
-            </>
+    <section className="@container min-w-0 text-sm" aria-label="Holdings">
+      <div className="flex flex-wrap items-baseline justify-between gap-2 pb-3">
+        <p className="text-title">
+          {asOf ? (
+            <>Holdings on {formatDate(asOf)}</>
+          ) : (
+            "Holdings from different dates"
           )}
         </p>
-        {connector && <ConnectionLine account={account} />}
+        {asOf && (
+          <span className="text-figure">{formatMoney(total, currency)}</span>
+        )}
       </div>
-
-      <section className="flex flex-col gap-3">
-        <div className="flex items-center justify-between gap-4">
-          <h2 className="text-sm font-medium">Value</h2>
-          <ToggleGroup
-            type="single"
-            size="sm"
-            spacing={0}
-            value={range}
-            onValueChange={(next) => next && setRange(next as Range)}
-            aria-label="Range"
-            className="rounded-md bg-muted p-0.5"
-          >
-            {RANGES.map((r) => (
-              <ToggleGroupItem
-                key={r}
-                value={r}
-                className="h-6 rounded-[5px]! px-2.5 text-xs text-muted-foreground tabular-nums hover:bg-transparent data-[state=on]:bg-background data-[state=on]:text-foreground data-[state=on]:shadow-xs data-[state=on]:hover:bg-background"
-              >
-                {r}
-              </ToggleGroupItem>
-            ))}
-          </ToggleGroup>
-        </div>
-        <QueryState
-          query={values}
-          skeleton={<SkeletonChart height={240} />}
-          error="Couldn't load the value history."
+      {valuation &&
+        asOf &&
+        valuation.date === asOf &&
+        valuation.value !== total && (
+          <p className="mb-3 text-[13px] text-muted-foreground">
+            Account value less reported holdings:{" "}
+            {formatMoney(valuation.value - total, currency, { signed: true })}.
+            Weights use holdings only.
+          </p>
+        )}
+      {asOf && classes.length > 1 && (
+        <div
+          role="group"
+          aria-label="Filter by asset class"
+          className="mb-4 grid grid-cols-2 gap-x-4 gap-y-1 @lg:flex @lg:gap-6"
         >
-          {() =>
-            shown.length > 1 ? (
-              <AreaTrend<AccountValue>
-                data={shown}
-                x="date"
-                xFormat={daily ? "date" : "month"}
-                baseline="auto"
-                series={[{ key: "value", label: "Value" }]}
-                currency={account.currency}
-                height={240}
-                tooltipLabel={(d) => formatDate(String(d))}
-                tooltipExtra={(row) =>
-                  first
-                    ? [
-                        {
-                          label: "Change",
-                          value: `${formatMoney(row.value - first.value, account.currency, { signed: true })} (${formatPercent(
-                            first.value
-                              ? (row.value - first.value) / first.value
-                              : 0,
-                            { signed: true, digits: 1 }
-                          )})`,
-                        },
-                      ]
-                    : []
-                }
-              />
-            ) : (
-              <div className="flex h-60 items-center justify-center text-sm text-muted-foreground">
-                Not enough values in this range yet
-              </div>
-            )
-          }
-        </QueryState>
-      </section>
-
-      <QueryState
-        query={holdings}
-        skeleton={<SkeletonRows rows={6} />}
-        error="Couldn't load the holdings."
-      >
-        {(rows) => (
-          <>
-            {rows.length > 0 && (
-              <section className="flex flex-col gap-3">
-                <h2 className="text-sm font-medium">Allocation</h2>
-                <SegmentedBar
-                  label="Allocation"
-                  currency={account.currency}
-                  parts={CLASSES.map(([key, label]) => ({
-                    key,
-                    label,
-                    value: rows
-                      .filter((h) => h.assetClass === key)
-                      .reduce((s, h) => s + h.value, 0),
-                  }))}
-                />
-              </section>
-            )}
-            <Tabs defaultValue="holdings" className="gap-4">
-              <TabsList variant="line">
-                <TabsTrigger value="holdings">Holdings</TabsTrigger>
-                <TabsTrigger value="activity">Activity</TabsTrigger>
-              </TabsList>
-              <TabsContent value="holdings">
-                <Holdings rows={rows} currency={account.currency} />
-              </TabsContent>
-              <TabsContent value="activity">
-                <TransactionsTable
-                  accountId={account.id}
-                  runningBalance={false}
-                />
-              </TabsContent>
-            </Tabs>
-          </>
-        )}
-      </QueryState>
-    </div>
-  )
-}
-
-function rangeLabel(range: Range): string {
-  return {
-    "1M": "past month",
-    "3M": "past 3 months",
-    YTD: "this year",
-    "1Y": "past year",
-    All: "all time",
-  }[range]
-}
-
-/** Before IBKR's first report has arrived. */
-function WaitingForReport() {
-  const pull = usePullIbkr()
-  return (
-    <EmptyState
-      title="Waiting for the first IBKR report"
-      description="Reports are end of day; this can take a minute."
-    >
-      <Button onClick={() => pull.mutate()} disabled={pull.isPending}>
-        {pull.isPending && <Spinner />}
-        Pull now
-      </Button>
-    </EmptyState>
-  )
-}
-
-const HOLDING_COLUMNS =
-  "grid items-center gap-x-4 px-2 grid-cols-[minmax(0,1fr)_7rem_4rem] md:grid-cols-[minmax(0,1fr)_6rem_6.5rem_7.5rem_4rem]"
-const HOLDING_COLUMNS_PNL =
-  "grid items-center gap-x-4 px-2 grid-cols-[minmax(0,1fr)_7rem_4rem] md:grid-cols-[minmax(0,1fr)_6rem_6.5rem_7.5rem_9.5rem_4rem]"
-
-/**
- * Holdings sorted by value: Symbol + description · Quantity · Price (in the
- * instrument's currency) · Value · Unrealised P/L (when the report has cost
- * basis) · Weight. Cash closes the table under a separator.
- */
-function Holdings({ rows, currency }: { rows: Holding[]; currency: string }) {
-  if (rows.length === 0)
-    return <EmptyState title="No holdings in the last report" />
-  const total = rows.reduce((s, h) => s + h.value, 0)
-  const positions = rows
-    .filter((h) => h.assetClass !== "cash")
-    .sort((a, b) => b.value - a.value)
-  const cash = rows.filter((h) => h.assetClass === "cash")
-  const pnl = rows.some((h) => h.unrealizedPnl != null)
-  const columns = pnl ? HOLDING_COLUMNS_PNL : HOLDING_COLUMNS
-  const desktop = "hidden md:block"
-
-  const row = (h: Holding, isCash: boolean) => (
-    <div
-      key={h.symbol}
-      role="row"
-      className={cn(columns, "h-10 border-b text-sm hover:bg-muted/50")}
-    >
-      <span role="cell" className="flex min-w-0 items-baseline gap-2">
-        <span className="shrink-0 font-semibold">
-          {isCash ? `${h.currency} cash` : h.symbol}
-        </span>
-        {!isCash && (
-          <span className="truncate text-muted-foreground">{h.name}</span>
-        )}
-      </span>
-      <span role="cell" className={cn(desktop, "text-right tabular-nums")}>
-        {isCash
-          ? formatMoney(minor(h.quantity, h.currency), h.currency)
-          : formatQuantity(h.quantity)}
-      </span>
-      <span role="cell" className={cn(desktop, "text-right tabular-nums")}>
-        {isCash ? "" : formatMoney(minor(h.price, h.currency), h.currency)}
-      </span>
-      <span role="cell" className="text-right tabular-nums">
-        {formatMoney(h.value, currency, { symbol: false })}
-      </span>
-      {pnl && (
-        <span role="cell" className={cn(desktop, "text-right tabular-nums")}>
-          {h.unrealizedPnl == null ? (
-            ""
-          ) : (
-            <>
-              <Money
-                cents={h.unrealizedPnl}
-                currency={currency}
-                symbol={false}
-                signed
-              />
-              {h.costBasis ? (
-                <span className="ml-1.5 text-muted-foreground">
-                  {formatPercent(h.unrealizedPnl / h.costBasis, {
-                    signed: true,
-                    digits: 1,
-                  })}
+          {classes.map(({ key, label, value }) => (
+            <button
+              key={key}
+              type="button"
+              aria-pressed={active?.key === key}
+              onClick={() => setFilter(active?.key === key ? undefined : key)}
+              className={cn(
+                "group flex min-w-0 flex-1 flex-col items-stretch gap-1 border-t-2 py-2 text-left outline-none hover:border-foreground focus-visible:ring-2 focus-visible:ring-ring",
+                active?.key === key && "border-ink"
+              )}
+            >
+              <span className="flex flex-wrap items-baseline justify-between gap-x-1 text-xs text-muted-foreground">
+                <span className="group-aria-pressed:text-foreground">
+                  {label}
                 </span>
-              ) : null}
-            </>
-          )}
-        </span>
-      )}
-      <span
-        role="cell"
-        className="text-right text-muted-foreground tabular-nums"
-      >
-        {formatPercent(total ? h.value / total : 0, { digits: 1 })}
-      </span>
-    </div>
-  )
-
-  return (
-    <div role="table" aria-label="Holdings">
-      <div
-        role="row"
-        className={cn(
-          columns,
-          "h-9 border-b text-xs font-medium text-muted-foreground"
-        )}
-      >
-        <span role="columnheader">Symbol</span>
-        <span role="columnheader" className={cn(desktop, "text-right")}>
-          Quantity
-        </span>
-        <span role="columnheader" className={cn(desktop, "text-right")}>
-          Price
-        </span>
-        <span role="columnheader" className="text-right">
-          Value · {currency}
-        </span>
-        {pnl && (
-          <span role="columnheader" className={cn(desktop, "text-right")}>
-            Unrealised P/L
-          </span>
-        )}
-        <span role="columnheader" className="text-right">
-          Weight
-        </span>
-      </div>
-      {positions.map((h) => row(h, false))}
-      {cash.length > 0 && (
-        <div className="border-t border-foreground/15">
-          {cash.map((h) => row(h, true))}
+                {total > 0 && (
+                  <span>{formatPercent(value / total, { digits: 1 })}</span>
+                )}
+              </span>
+              <span className="tabular-nums">
+                {formatMoney(value, currency)}
+              </span>
+            </button>
+          ))}
         </div>
       )}
+      {active && (
+        <button
+          type="button"
+          onClick={() => setFilter(undefined)}
+          className="mb-1 min-h-9 text-[13px] underline underline-offset-4"
+        >
+          Show all {rows.length} holdings
+        </button>
+      )}
+      <div
+        aria-hidden
+        className={cn(columns, "text-kicker border-b pb-2 text-right")}
+      >
+        <span className="text-left">Holding</span>
+        <span className="hidden @3xl:block">Quantity</span>
+        <span className="hidden @3xl:block">Price</span>
+        <span>Value · {currency}</span>
+        {pnl && <span className="hidden @3xl:block">Unrealised P/L</span>}
+        <span>Weight</span>
+      </div>
+      {shown.map((h, index) => {
+        const cash = h.assetClass === "cash"
+        const share = weight(h)
+        const name = cash ? `${h.currency} cash` : h.symbol
+        const quantity = cash
+          ? price(h.quantity, h.currency)
+          : formatQuantity(h.quantity, 8)
+        const unit = price(h.price, h.currency)
+        const pl =
+          h.unrealizedPnl === null
+            ? null
+            : formatMoney(h.unrealizedPnl, currency, {
+                signed: true,
+                symbol: false,
+              })
+        const percentage =
+          h.costBasis && h.costBasis > 0 && h.unrealizedPnl !== null
+            ? formatPercent(h.unrealizedPnl / h.costBasis, {
+                signed: true,
+                digits: 1,
+              })
+            : null
+        return (
+          <details
+            key={`${h.symbol}-${h.currency}-${index}`}
+            className="group border-rule scroll-my-24 border-b"
+          >
+            <summary
+              className={cn(
+                columns,
+                "cursor-pointer list-none py-2.5 text-right outline-none hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden"
+              )}
+            >
+              <span className="flex min-w-0 items-center gap-2 text-left">
+                <ChevronRightIcon className="size-3.5 shrink-0 text-muted-foreground group-open:rotate-90" />
+                <span className="min-w-0">
+                  <span className="block truncate font-medium">{name}</span>
+                  {!cash && (
+                    <span className="block truncate text-xs text-muted-foreground">
+                      {h.name}
+                    </span>
+                  )}
+                </span>
+              </span>
+              <span className="hidden @3xl:block">
+                <span className="sr-only">Quantity </span>
+                {quantity}
+              </span>
+              <span className="hidden @3xl:block">
+                {!cash && (
+                  <>
+                    <span className="sr-only">Price </span>
+                    {unit}
+                  </>
+                )}
+              </span>
+              <span>
+                <span className="sr-only">Value in {currency} </span>
+                {formatMoney(h.value, currency, { symbol: false })}
+              </span>
+              {pnl && (
+                <span className="hidden @3xl:block">
+                  <span className="sr-only">Unrealised profit or loss </span>
+                  {pl ?? "—"}
+                  {percentage && (
+                    <span className="ml-1.5 text-xs text-muted-foreground">
+                      {percentage}
+                    </span>
+                  )}
+                </span>
+              )}
+              <span className="flex flex-col items-end gap-1">
+                <span className="sr-only">Weight </span>
+                {share === null ? "—" : formatPercent(share, { digits: 1 })}
+                {share !== null && share >= 0 && share <= 1 && (
+                  <span aria-hidden className="bg-rule h-[3px] w-full">
+                    <span
+                      className="bg-ink block h-full"
+                      style={{ width: `${share * 100}%` }}
+                    />
+                  </span>
+                )}
+              </span>
+            </summary>
+            <div className="space-y-3 bg-muted/40 p-4 tabular-nums">
+              <p>
+                {cash ? name : h.name || h.symbol} · {formatDate(h.asOf)}
+              </p>
+              <dl className="grid grid-cols-2 gap-3 wrap-anywhere @2xl:flex @2xl:flex-wrap @2xl:gap-x-8">
+                <Figure label={cash ? "Cash" : "Quantity"} value={quantity} />
+                {!cash && (
+                  <Figure label={`Unit price · ${h.currency}`} value={unit} />
+                )}
+                <Figure
+                  label="Reported value"
+                  value={formatMoney(h.value, currency)}
+                />
+                {!cash && (
+                  <>
+                    <Figure
+                      label="Cost basis"
+                      value={
+                        h.costBasis === null
+                          ? "Not reported"
+                          : formatMoney(h.costBasis, currency)
+                      }
+                    />
+                    <Figure
+                      label="Unrealised P/L"
+                      value={
+                        h.unrealizedPnl === null
+                          ? "Not reported"
+                          : `${formatMoney(h.unrealizedPnl, currency, { signed: true })}${percentage ? ` (${percentage})` : ""}`
+                      }
+                    />
+                  </>
+                )}
+              </dl>
+              {asOf && (
+                <p className="border-t pt-3 text-muted-foreground">
+                  Other holdings {formatMoney(total - h.value, currency)} · With{" "}
+                  {name}{" "}
+                  <span className="font-medium text-foreground">
+                    {formatMoney(total, currency)}
+                  </span>
+                </p>
+              )}
+            </div>
+          </details>
+        )
+      })}
+    </section>
+  )
+}
+
+function Figure({ label, value }: { label: string; value: string }) {
+  return (
+    <div>
+      <dt className="text-xs text-muted-foreground">{label}</dt>
+      <dd className="mt-1">{value}</dd>
     </div>
   )
 }
