@@ -90,18 +90,24 @@ export function GeneralSettings() {
       </div>
     )
   return (
-    <SettingsSection>
-      <CurrencyRow settings={settings.data} />
-      <LocaleRow settings={settings.data} />
-      <TimeZoneRow settings={settings.data} />
-      <ThemeRow />
-      <PasswordRow />
-      <ExchangeRatesRow />
-      <PublicAddressRow settings={settings.data} />
-      <ExportRow />
-      <UpdateRows />
-      <SignOutRow />
-    </SettingsSection>
+    <div className="flex flex-col gap-10">
+      <SettingsSection title="Money and time">
+        <CurrencyRow settings={settings.data} />
+        <ExchangeRatesRow />
+        <LocaleRow settings={settings.data} />
+        <TimeZoneRow settings={settings.data} />
+      </SettingsSection>
+      <SettingsSection title="Access">
+        <PasswordRow />
+        <PublicAddressRow settings={settings.data} />
+        <SignOutRow />
+      </SettingsSection>
+      <SettingsSection title="This florin">
+        <ThemeRow />
+        <UpdateRows />
+        <ExportRow />
+      </SettingsSection>
+    </div>
   )
 }
 

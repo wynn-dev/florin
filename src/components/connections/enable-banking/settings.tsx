@@ -1,6 +1,5 @@
 import { useState } from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { RefreshCwIcon } from "lucide-react"
 import { toast } from "sonner"
 import { ConnectBankDialog } from "./connect-bank-dialog"
 import { CopyField } from "./copy-field"
@@ -13,10 +12,15 @@ import {
   setSyncHours,
   syncLink,
 } from "./api"
-import type { BankLink, SyncHours } from "@/shared/enablebanking"
-import { cn } from "@/lib/utils"
-import { formatDate, formatDateTime, formatRelative } from "@/lib/format"
+import type {
+  BankLink,
+  EnableBankingStatus,
+  SyncHours,
+} from "@/shared/enablebanking"
+import { formatDate } from "@/lib/format"
+import { LinkedRow, RowMenu, Synced } from "@/components/connections/linked-row"
 import { SectionError, SkeletonRows } from "@/components/states"
+import { Aside, SettingsRow, SettingsSection } from "@/components/settings/row"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -34,20 +38,14 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
-import { Aside, SettingsRow } from "@/components/settings/row"
 import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select"
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuSeparator,
+} from "@/components/ui/dropdown-menu"
 import { Spinner } from "@/components/ui/spinner"
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from "@/components/ui/tooltip"
 
 const INTERVALS: { hours: SyncHours; label: string }[] = [
   { hours: 6, label: "Every 6 hours" },
@@ -55,119 +53,194 @@ const INTERVALS: { hours: SyncHours; label: string }[] = [
   { hours: 24, label: "Daily" },
 ]
 
-/** "added 12 Nov" from an ISO timestamp. */
-const added = (iso: string | null) =>
-  iso ? `added ${formatDate(iso.slice(0, 10))}` : ""
+type Editing = "appId" | "privateKey" | "both"
+
+/** Whether florin has anything of Enable Banking's: keys or a linked bank. */
+export function bankingStarted(s: EnableBankingStatus): boolean {
+  return s.appId.set || s.privateKey.set || s.links.length > 0
+}
 
 /**
- * Settings › Connections › Enable Banking: the application id and private
- * key (shown only as set, never their values), the redirect URL to register,
- * the sync interval and every linked bank with Renew and Disconnect. Its own
- * queries and mutations; mount it under an "Enable Banking" heading.
+ * Settings › Connections › Banks: every linked bank with the accounts it
+ * feeds, and only when something is wrong (access ending, a failed sync, the
+ * application's setup) what and the one step that fixes it. The application
+ * id, private key, redirect URL and sync interval sit in the section's ⋯
+ * menu; Renew, Choose accounts and Disconnect in each bank's. The key values
+ * are never shown. Renders its own section, with the #enable-banking anchor.
  */
 export function EnableBankingSettings() {
-  const queryClient = useQueryClient()
   const status = useQuery(ebQueries.status())
-  const [editing, setEditing] = useState<
-    "appId" | "privateKey" | "both" | null
-  >(null)
+  if (status.isPending)
+    return (
+      <SettingsSection id="enable-banking" title="Banks">
+        <SkeletonRows rows={3} />
+      </SettingsSection>
+    )
+  if (status.error)
+    return (
+      <SettingsSection id="enable-banking" title="Banks">
+        <SectionError
+          onRetry={() => void status.refetch()}
+          retrying={status.isFetching}
+        />
+      </SettingsSection>
+    )
+  return <Banks status={status.data} />
+}
+
+function Banks({ status: s }: { status: EnableBankingStatus }) {
+  const queryClient = useQueryClient()
+  const [editing, setEditing] = useState<Editing | null>(null)
   const [connecting, setConnecting] = useState(false)
   const interval = useMutation({
     mutationFn: setSyncHours,
-    onSuccess: (s) => queryClient.setQueryData(ebQueries.status().queryKey, s),
+    onSuccess: (next) =>
+      queryClient.setQueryData(ebQueries.status().queryKey, next),
     onError: (e) => toast.error(e.message),
   })
-
-  if (status.isPending) return <SkeletonRows rows={5} />
-  if (status.error)
-    return (
-      <SectionError
-        onRetry={() => void status.refetch()}
-        retrying={status.isFetching}
-      />
-    )
-  const s = status.data
   const app = s.application
-  const ready = s.appId.set && s.privateKey.set
+  const keysSet = s.appId.set && s.privateKey.set
+  const copyRedirect = () =>
+    void navigator.clipboard
+      .writeText(s.redirectUrl)
+      .then(() => toast("Copied the redirect URL"))
 
   return (
-    <>
-      <SettingsRow title="Application ID">
-        {s.appId.set && <Aside>Set</Aside>}
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={() => setEditing(s.privateKey.set ? "appId" : "both")}
-        >
-          {s.appId.set ? "Change" : "Add"}
-        </Button>
-      </SettingsRow>
-      <SettingsRow title="Private key">
-        {s.privateKey.set && <Aside>Set · {added(s.privateKey.setAt)}</Aside>}
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={() => setEditing(s.appId.set ? "privateKey" : "both")}
-        >
-          {s.privateKey.set ? "Replace" : "Add"}
-        </Button>
-      </SettingsRow>
-      {ready && (
+    <SettingsSection
+      id="enable-banking"
+      title="Banks"
+      aside={[
+        "Enable Banking",
+        app && (app.environment === "SANDBOX" ? "Sandbox" : null),
+        INTERVALS.find((i) => i.hours === s.syncHours)?.label.toLowerCase(),
+      ]
+        .filter(Boolean)
+        .join(" · ")}
+      action={
         <>
-          <SettingsRow title="Application">
-            {app ? (
-              <Aside>
-                {app.name} ·{" "}
-                {app.environment === "SANDBOX" ? "Sandbox" : "Production"}
-                {!app.active && " · inactive"}
-              </Aside>
-            ) : (
-              <span className="truncate text-sm text-negative">
-                {s.applicationError}
-              </span>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => setConnecting(true)}
+          >
+            Link a bank
+          </Button>
+          <RowMenu label="Enable Banking">
+            <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">
+              Sync
+            </DropdownMenuLabel>
+            <DropdownMenuRadioGroup
+              value={String(s.syncHours)}
+              onValueChange={(v) => interval.mutate(Number(v) as SyncHours)}
+            >
+              {INTERVALS.map((i) => (
+                <DropdownMenuRadioItem key={i.hours} value={String(i.hours)}>
+                  {i.label}
+                </DropdownMenuRadioItem>
+              ))}
+            </DropdownMenuRadioGroup>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem
+              onSelect={() => setEditing(s.privateKey.set ? "appId" : "both")}
+            >
+              {s.appId.set ? "Change application ID…" : "Add application ID…"}
+            </DropdownMenuItem>
+            <DropdownMenuItem
+              onSelect={() => setEditing(s.appId.set ? "privateKey" : "both")}
+            >
+              {s.privateKey.set ? "Replace private key…" : "Add private key…"}
+            </DropdownMenuItem>
+            <DropdownMenuItem onSelect={copyRedirect}>
+              Copy redirect URL
+            </DropdownMenuItem>
+            {s.privateKey.setAt && (
+              <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">
+                Key added {formatDate(s.privateKey.setAt.slice(0, 10))}
+                {app && ` · ${app.name}`}
+              </DropdownMenuLabel>
             )}
-          </SettingsRow>
+          </RowMenu>
         </>
-      )}
-      <SettingsRow
-        title="Register this URL in Enable Banking"
-        htmlFor="eb-redirect"
-      >
-        {app && !app.redirectRegistered && (
-          <span className="shrink-0 text-warning">Not registered</span>
-        )}
-        <CopyField
-          id="eb-redirect"
-          value={s.redirectUrl}
-          className="w-[26rem] min-w-0 shrink"
+      }
+    >
+      {/* The application's own problems first: no bank syncs until they're fixed. */}
+      {!keysSet && (
+        <LinkedRow
+          label="Enable Banking keys"
+          title="Enable Banking keys"
+          problem={{
+            text: s.appId.set
+              ? "The private key is missing"
+              : s.privateKey.set
+                ? "The application ID is missing"
+                : "No application ID or private key",
+            tone: "negative",
+          }}
+          fix={
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() =>
+                setEditing(
+                  s.appId.set
+                    ? "privateKey"
+                    : s.privateKey.set
+                      ? "appId"
+                      : "both"
+                )
+              }
+            >
+              Add keys
+            </Button>
+          }
         />
-      </SettingsRow>
-      <SettingsRow title="Sync" htmlFor="eb-interval">
-        <Select
-          value={String(s.syncHours)}
-          onValueChange={(v) => interval.mutate(Number(v) as SyncHours)}
-        >
-          <SelectTrigger id="eb-interval" className="w-40">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent align="end">
-            {INTERVALS.map((i) => (
-              <SelectItem key={i.hours} value={String(i.hours)}>
-                {i.label}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-      </SettingsRow>
+      )}
+      {keysSet && !app && s.applicationError && (
+        <LinkedRow
+          label="Enable Banking application"
+          title="Enable Banking application"
+          problem={{ text: s.applicationError, tone: "negative" }}
+          fix={
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setEditing("both")}
+            >
+              Update keys
+            </Button>
+          }
+        />
+      )}
+      {app && !app.active && (
+        <LinkedRow
+          label={app.name}
+          title={app.name}
+          problem={{
+            text: "Inactive at Enable Banking: activate it there to link banks",
+            tone: "warning",
+          }}
+        />
+      )}
+      {app && !app.redirectRegistered && (
+        <SettingsRow title="Register this URL" htmlFor="eb-redirect">
+          <span className="hidden shrink-0 text-sm text-warning sm:inline">
+            Not registered
+          </span>
+          <CopyField
+            id="eb-redirect"
+            value={s.redirectUrl}
+            className="w-[24rem] min-w-0 shrink"
+          />
+        </SettingsRow>
+      )}
       {s.links.map((link) => (
         <LinkRow key={link.id} link={link} />
       ))}
-      <SettingsRow title={s.links.length ? "Another bank" : "Banks"}>
-        {!s.links.length && <Aside>None linked</Aside>}
-        <Button variant="outline" size="sm" onClick={() => setConnecting(true)}>
-          Link a bank
-        </Button>
-      </SettingsRow>
+      {!s.links.length && (
+        <SettingsRow title="No bank linked">
+          <Aside>Link one to sync its accounts</Aside>
+        </SettingsRow>
+      )}
 
       <Dialog
         open={editing !== null}
@@ -192,20 +265,60 @@ export function EnableBankingSettings() {
           )}
         </DialogContent>
       </Dialog>
+      {/* Always mounted: the bank's redirect comes back here and the dialog
+          reopens itself to link the accounts. */}
       <ConnectBankDialog open={connecting} onOpenChange={setConnecting} />
-    </>
+    </SettingsSection>
   )
 }
 
-function accessText(link: BankLink): { text: string; tone: string } {
+/**
+ * Banks before any Enable Banking setup: one row in the "Link" group. Its
+ * dialog asks for the application's keys first. Carries #enable-banking.
+ */
+export function EnableBankingLinkRow() {
+  const [connecting, setConnecting] = useState(false)
+  return (
+    <div
+      id="enable-banking"
+      className="scroll-mt-20 border-b border-rule last:border-b-0"
+    >
+      <SettingsRow title="Banks">
+        <Aside>Enable Banking</Aside>
+        <Button variant="outline" size="sm" onClick={() => setConnecting(true)}>
+          Link a bank
+        </Button>
+      </SettingsRow>
+      <ConnectBankDialog open={connecting} onOpenChange={setConnecting} />
+    </div>
+  )
+}
+
+/** What's wrong with a link, worst first; null when nothing is. */
+function linkProblem(
+  link: BankLink
+): { text: string; tone: "warning" | "negative"; renew: boolean } | null {
   const day = formatDate(link.validUntil.slice(0, 10))
   if (link.state === "revoked")
-    return { text: "Access revoked", tone: "text-negative" }
+    return {
+      text: "The bank revoked florin's access",
+      tone: "negative",
+      renew: true,
+    }
   if (link.state === "expired")
-    return { text: `Access ended ${day}`, tone: "text-negative" }
+    return { text: `Access ended ${day}`, tone: "negative", renew: true }
   if (link.state === "expiring")
-    return { text: `Access ends ${day}`, tone: "text-warning" }
-  return { text: `Access until ${day}`, tone: "text-muted-foreground" }
+    return {
+      text:
+        link.daysLeft <= 0
+          ? "Access ends today"
+          : `Access ends in ${link.daysLeft} ${link.daysLeft === 1 ? "day" : "days"}, on ${day}`,
+      tone: "warning",
+      renew: true,
+    }
+  if (link.lastError)
+    return { text: link.lastError, tone: "negative", renew: false }
+  return null
 }
 
 function LinkRow({ link }: { link: BankLink }) {
@@ -232,81 +345,99 @@ function LinkRow({ link }: { link: BankLink }) {
     onSettled: refresh,
   })
   const linked = link.accounts.filter((a) => a.accountName)
-  const unlinked = link.accounts.length - linked.length
-  const access = accessText(link)
+  const unlinked = link.accounts.filter((a) => !a.accountName)
+  const problem = linkProblem(link)
+  const ended = link.state === "expired" || link.state === "revoked"
   const syncing = sync.isPending || link.syncing
+  const canSync = linked.length > 0 && !ended
+
+  const fix = problem?.renew ? (
+    <Button
+      variant="outline"
+      size="sm"
+      disabled={renew.isPending}
+      onClick={() => renew.mutate()}
+    >
+      {renew.isPending && <Spinner />}
+      Renew access
+    </Button>
+  ) : problem && canSync ? (
+    <Button
+      variant="outline"
+      size="sm"
+      disabled={syncing}
+      onClick={() => sync.mutate()}
+    >
+      {syncing && <Spinner />}
+      Retry
+    </Button>
+  ) : !linked.length && link.accounts.length ? (
+    <Button variant="outline" size="sm" onClick={() => setMapping(true)}>
+      Choose accounts
+    </Button>
+  ) : syncing ? (
+    <Spinner className="text-muted-foreground" />
+  ) : null
 
   return (
-    <div className="flex items-start justify-between gap-4 border-b py-3">
-      <div className="flex min-w-0 flex-col gap-0.5 text-sm">
-        <span className="leading-snug font-medium">{link.bank}</span>
-        <span className="truncate text-muted-foreground">
-          {linked.length
-            ? linked.map((a) => a.accountName).join(", ")
-            : "No accounts linked"}
-          {unlinked > 0 && linked.length > 0 && ` · ${unlinked} not linked`}
-        </span>
-        <span className={access.tone}>{access.text}</span>
-        {link.lastError &&
-          link.state !== "expired" &&
-          link.state !== "revoked" && (
-            <span className="text-negative">{link.lastError}</span>
-          )}
-      </div>
-      <div className="flex shrink-0 items-center gap-1.5">
-        {unlinked > 0 && (
-          <Button variant="outline" size="sm" onClick={() => setMapping(true)}>
-            Choose accounts
-          </Button>
-        )}
-        {linked.length > 0 && (
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                aria-label={`Sync ${link.bank} now`}
-                disabled={
-                  syncing ||
-                  link.state === "expired" ||
-                  link.state === "revoked"
-                }
-                onClick={() => sync.mutate()}
+    <>
+      <LinkedRow
+        label={link.bank}
+        title={link.bank}
+        detail={
+          <>
+            {linked.length
+              ? linked.map((a) => a.accountName).join(", ")
+              : "No accounts chosen"}
+            {unlinked.length > 0 &&
+              linked.length > 0 &&
+              ` · ${
+                unlinked.length <= 2
+                  ? unlinked.map((a) => a.name).join(", ")
+                  : `${unlinked.length} others`
+              } not synced`}
+            {" · "}
+            {syncing ? "syncing…" : <Synced at={link.lastSyncAt} />}
+          </>
+        }
+        problem={problem}
+        fix={fix}
+        menu={
+          <>
+            <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">
+              {ended ? "Access ended" : "Access until"}{" "}
+              {formatDate(link.validUntil.slice(0, 10))}
+            </DropdownMenuLabel>
+            <DropdownMenuItem
+              disabled={!canSync || syncing}
+              onSelect={() => sync.mutate()}
+            >
+              Sync now
+            </DropdownMenuItem>
+            {!problem?.renew && (
+              <DropdownMenuItem
+                disabled={renew.isPending}
+                onSelect={() => renew.mutate()}
               >
-                {syncing ? <Spinner /> : <RefreshCwIcon />}
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent>
-              {link.lastSyncAt ? (
-                <span title={formatDateTime(link.lastSyncAt)}>
-                  Synced {formatRelative(link.lastSyncAt)} · Sync now
-                </span>
-              ) : (
-                "Sync now"
-              )}
-            </TooltipContent>
-          </Tooltip>
-        )}
-        <Button
-          variant={link.state === "active" ? "ghost" : "outline"}
-          size="sm"
-          disabled={renew.isPending}
-          onClick={() => renew.mutate()}
-          className={cn(link.state === "active" && "text-muted-foreground")}
-        >
-          {renew.isPending && <Spinner />}
-          Renew
-        </Button>
-        <Button
-          variant="ghost"
-          size="sm"
-          className="text-muted-foreground"
-          disabled={disconnect.isPending}
-          onClick={() => setConfirming(true)}
-        >
-          Disconnect
-        </Button>
-      </div>
+                Renew access
+              </DropdownMenuItem>
+            )}
+            {link.accounts.length > 0 && (
+              <DropdownMenuItem onSelect={() => setMapping(true)}>
+                Choose accounts…
+              </DropdownMenuItem>
+            )}
+            <DropdownMenuSeparator />
+            <DropdownMenuItem
+              variant="destructive"
+              disabled={disconnect.isPending}
+              onSelect={() => setConfirming(true)}
+            >
+              Disconnect…
+            </DropdownMenuItem>
+          </>
+        }
+      />
       <AlertDialog open={confirming} onOpenChange={setConfirming}>
         <AlertDialogContent>
           <AlertDialogHeader>
@@ -318,7 +449,10 @@ function LinkRow({ link }: { link: BankLink }) {
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction onClick={() => disconnect.mutate()}>
+            <AlertDialogAction
+              variant="destructive"
+              onClick={() => disconnect.mutate()}
+            >
               Disconnect
             </AlertDialogAction>
           </AlertDialogFooter>
@@ -331,6 +465,6 @@ function LinkRow({ link }: { link: BankLink }) {
           linkId={link.id}
         />
       )}
-    </div>
+    </>
   )
 }

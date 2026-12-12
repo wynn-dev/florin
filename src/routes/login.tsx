@@ -31,7 +31,10 @@ function Login() {
           if (password) signIn.mutate()
         }}
       >
-        <Brand />
+        <div className="flex flex-col gap-6">
+          <Brand />
+          <h1 className="text-headline">Sign in</h1>
+        </div>
         <div className="flex flex-col gap-4">
           <Field data-invalid={wrong}>
             <FieldLabel htmlFor="password">Password</FieldLabel>
