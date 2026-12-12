@@ -622,7 +622,13 @@ function TouchedRow({
         {t.status === "pending" ? "Pending" : formatDate(t.date)}
       </span>
       <span className="min-w-0">
-        <span className="block truncate">{payeeText(t) || "No payee"}</span>
+        <Link
+          to="/transactions"
+          search={{ change: batch, open: t.id }}
+          className="block truncate underline-offset-2 hover:underline focus-visible:underline focus-visible:outline-none"
+        >
+          {payeeText(t) || "No payee"}
+        </Link>
         <span className="block truncate text-xs text-muted-foreground md:hidden">
           {transferText(t) ?? t.categoryName ?? "Uncategorised"}
         </span>
