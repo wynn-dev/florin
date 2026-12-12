@@ -48,7 +48,7 @@ export function NeedsAttention({
   )
     return null
   return (
-    <section className="border-rule flex flex-col gap-2 border-b pb-5 text-sm">
+    <section className="flex flex-col gap-2 border-b border-rule pb-5 text-sm">
       <h2 className="text-title">Needs you</h2>
       <QueryState
         query={query}

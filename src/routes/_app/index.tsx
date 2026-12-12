@@ -61,7 +61,7 @@ function Overview() {
   }
   const navigate = Route.useNavigate()
   const renewals = (
-    <div className="border-rule [&_h2]:text-title border-t pt-5 [&_a.flex]:min-h-11 [&_a.flex]:items-center md:[&_a.flex]:min-h-10">
+    <div className="border-t border-rule pt-5 [&_a.flex]:min-h-11 [&_a.flex]:items-center md:[&_a.flex]:min-h-10 [&_h2]:text-title">
       <RenewalsEntry />
     </div>
   )
@@ -126,7 +126,7 @@ function Overview() {
                       />
                     )}
                   </QueryState>
-                  <aside className="border-rule flex min-w-0 flex-col gap-6 border-t pt-5 lg:border-t-0 lg:border-l lg:pt-0 lg:pl-8 xl:pl-10">
+                  <aside className="flex min-w-0 flex-col gap-6 border-t border-rule pt-5 lg:border-t-0 lg:border-l lg:pt-0 lg:pl-8 xl:pl-10">
                     <ThisMonth
                       currency={currency}
                       month={month}

@@ -67,7 +67,7 @@ export function SpendingThisMonth({
       <Link
         to="/transactions"
         search={entries(from, to)}
-        className="drill text-display mt-1 block w-fit max-w-full"
+        className="mt-1 block w-fit max-w-full drill text-display"
         style={{
           fontSize:
             headline.length > 10
@@ -84,7 +84,7 @@ export function SpendingThisMonth({
               to="/reports/$report"
               params={{ report: "spending" }}
               search={{ range: "custom", from, to }}
-              className="drill inline-flex min-h-11 items-center gap-1 md:min-h-9"
+              className="inline-flex min-h-11 drill items-center gap-1 md:min-h-9"
             >
               <span className="font-medium tabular-nums">
                 {delta === 0
@@ -102,7 +102,7 @@ export function SpendingThisMonth({
                 firstDay(previous.month),
                 addDays(firstDay(previous.month), day - 1)
               )}
-              className="drill inline-flex min-h-11 items-center gap-1.5 text-[13px] text-muted-foreground tabular-nums hover:text-foreground md:min-h-9"
+              className="inline-flex min-h-11 drill items-center gap-1.5 text-[13px] text-muted-foreground tabular-nums hover:text-foreground md:min-h-9"
             >
               <span className="w-4 border-t-2 border-dashed border-chart-muted" />
               {formatMonthShort(previous.month)}{" "}
@@ -166,7 +166,7 @@ export function SpendingThisMonth({
           <Link
             to="/transactions"
             search={entries(to, to)}
-            className="drill inline-flex min-h-11 items-center gap-1 tabular-nums md:min-h-9"
+            className="inline-flex min-h-11 drill items-center gap-1 tabular-nums md:min-h-9"
             aria-label={`Net spending on ${formatDate(to)}: ${money(daily)}. Open entries`}
           >
             <span className="mr-1 hidden text-muted-foreground @sm:inline">
@@ -177,7 +177,7 @@ export function SpendingThisMonth({
           </Link>
         </div>
       )}
-      <div className="border-rule mt-4 border-t pt-5">
+      <div className="mt-4 border-t border-rule pt-5">
         {report.isPlaceholderData || preview !== null ? (
           <SkeletonRows rows={4} />
         ) : (
@@ -221,7 +221,7 @@ function Breakdown({
       </div>
       {rows.length ? (
         <div className="mt-2 tabular-nums">
-          <div className="text-kicker hidden items-center justify-between py-2 @md:flex">
+          <div className="hidden items-center justify-between py-2 text-kicker @md:flex">
             <span>Category · {currency}</span>
             {compare && (
               <span>
@@ -241,7 +241,7 @@ function Breakdown({
                   before ? previousTo : to,
                   categoryId ?? undefined
                 )}
-                className="group border-rule flex min-h-11 items-center gap-3 border-t py-2 hover:bg-muted/50 md:min-h-10"
+                className="group flex min-h-11 items-center gap-3 border-t border-rule py-2 hover:bg-muted/50 md:min-h-10"
               >
                 <span className="flex min-w-0 flex-1 flex-col @md:flex-row @md:items-center @md:justify-between @md:gap-3">
                   <span

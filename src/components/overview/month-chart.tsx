@@ -57,7 +57,7 @@ export function MonthChart({
       {marks.map((value, i) => (
         <div
           key={value}
-          className="border-rule absolute w-full border-t"
+          className="absolute w-full border-t border-rule"
           style={{ top: `${y(value)}%` }}
         >
           {distinct && (

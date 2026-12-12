@@ -57,7 +57,7 @@ export function ThisMonth({
                             ? "Spending that counts towards the goal"
                             : "Category activity, including transfers to accounts outside the budget"
                         }
-                        className="drill inline-flex min-h-11 items-center md:min-h-9"
+                        className="inline-flex min-h-11 drill items-center md:min-h-9"
                       >
                         <Money
                           cents={used}
@@ -78,7 +78,7 @@ export function ThisMonth({
                       aria-valuemin={0}
                       aria-valuemax={target}
                       aria-valuenow={Math.max(0, Math.min(used, target))}
-                      className="bg-rule relative h-[3px]"
+                      className="relative h-[3px] bg-rule"
                     >
                       <div
                         className={cn(

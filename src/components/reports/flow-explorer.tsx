@@ -97,7 +97,7 @@ export function FlowExplorer<T extends Flow>({
     <Link
       to="/transactions"
       search={entrySearch(scope, period, query.accountIds)}
-      className="drill inline-flex min-h-11 scroll-mb-28 items-center gap-1 font-medium md:min-h-10"
+      className="inline-flex min-h-11 drill scroll-mb-28 items-center gap-1 font-medium md:min-h-10"
       aria-label={`${label} transactions, ${period.label}`}
     >
       {scope !== "cash" && (
@@ -225,7 +225,7 @@ export function FlowExplorer<T extends Flow>({
           )}
         >
           {before && (
-            <div className="text-kicker [grid-column:1/-1] grid grid-cols-subgrid gap-x-2 text-right">
+            <div className="[grid-column:1/-1] grid grid-cols-subgrid gap-x-2 text-right text-kicker">
               <span />
               <span>Amount</span>
               <span>Change</span>

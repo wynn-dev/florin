@@ -111,7 +111,7 @@ export function ReportTable<T extends RowData>({
                       : undefined
                 }
                 className={cn(
-                  "text-kicker h-11 px-0 md:h-9",
+                  "h-11 px-0 text-kicker md:h-9",
                   right && "text-right"
                 )}
               >
@@ -236,7 +236,7 @@ function Section<T>({
                   aria-current={
                     selectedKey === rowKey(row) ? "true" : undefined
                   }
-                  className="drill inline-flex min-h-7 max-w-full items-center text-left"
+                  className="inline-flex min-h-7 max-w-full drill items-center text-left"
                   onClick={(event) => {
                     event.stopPropagation()
                     onRowClick(row)

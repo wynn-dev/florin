@@ -18,7 +18,7 @@ export function NetWorth({
 }) {
   const query = useQuery({ ...queries.netWorth({ step: "week" }), ...live })
   return (
-    <section className="border-rule space-y-2 border-t pt-5 text-sm">
+    <section className="space-y-2 border-t border-rule pt-5 text-sm">
       <div className="flex items-center justify-between">
         <h2 className="text-title">Net worth</h2>
         <Link
@@ -75,7 +75,7 @@ export function NetWorth({
               ) : (
                 <Link
                   to="/accounts"
-                  className="drill flex min-h-11 flex-wrap items-center gap-x-2 text-[13px] md:min-h-9"
+                  className="flex min-h-11 drill flex-wrap items-center gap-x-2 text-[13px] md:min-h-9"
                 >
                   {parts.map(({ label, value }) => (
                     <span
