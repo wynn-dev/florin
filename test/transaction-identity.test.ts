@@ -200,6 +200,8 @@ test.each([
   "book",
   "book again",
   "nearby date",
+  "next day",
+  "shift again and cancel",
   "cancel",
   "cancel alongside another booking",
   "drop",
@@ -208,12 +210,14 @@ test.each([
 ])("a revised pending transfer changes reference before %s", (outcome) => {
   const accountId = account(`From ${outcome}`)
   const transferAccountId = account(`To ${outcome}`)
+  const forward = outcome === "next day" || outcome === "shift again and cancel"
   const transfer = data.createTransaction("mcp:Test", {
     accountId,
     transferAccountId,
     date,
     amount: -10000,
     status: outcome === "drop" ? "pending" : "cleared",
+    notes: forward ? "rent" : "",
   })
   const mirror = data.getTransaction(transfer.transferId!)
   const hold = {
@@ -223,6 +227,7 @@ test.each([
     transaction_amount: { amount: "100.00", currency: "EUR" },
     credit_debit_indicator: "CRDT" as const,
     debtor: { name: "Checking" },
+    remittance_information: forward ? ["rent"] : [],
   }
   const sync = (rows: Parameters<typeof mapTransactions>[0]) =>
     applyRows(
@@ -237,12 +242,13 @@ test.each([
     transaction_date: outcome === "independent" ? date : "2026-12-05",
     debtor: { name: outcome === "book again" ? "Revised" : "Checking" },
   }
-  if (outcome === "cancel" || outcome === "drop")
+  if (["cancel", "drop", "shift again and cancel"].includes(outcome))
     revised.transaction_amount = { amount: "125.00", currency: "EUR" }
   sync([revised])
   closeDatabase()
   const replacement = { ...revised, entry_reference: "next" }
   if (outcome === "nearby date") replacement.transaction_date = "2026-12-03"
+  if (forward) replacement.transaction_date = "2026-12-06"
   if (outcome === "independent" || outcome === "concurrent") {
     const separate =
       outcome === "independent"
@@ -265,6 +271,19 @@ test.each([
     status: "pending",
   })
   closeDatabase()
+  if (outcome === "shift again and cancel") {
+    const later = {
+      ...replacement,
+      entry_reference: "later",
+      transaction_date: "2026-12-09",
+    }
+    expect(sync([later]).added).toBe(0)
+    expect(data.getTransaction(mirror.id).importedId).toBe("er:later")
+    sync([{ ...later, status: "CNCL" }])
+    expect(data.getTransaction(mirror.id)).toEqual(mirror)
+    expect(data.getAccount(transferAccountId).balance).toBe(10000)
+    return
+  }
   if (outcome === "cancel alongside another booking") {
     const rows = [
       { ...replacement, status: "CNCL" as const },
@@ -291,7 +310,8 @@ test.each([
     const booked = {
       ...replacement,
       status: "BOOK" as const,
-      entry_reference: outcome === "book" ? "next" : "final",
+      entry_reference:
+        outcome === "book" || outcome === "next day" ? "next" : "final",
     }
     expect(sync([booked]).updated).toBe(1)
     expect(sync([booked]).updated).toBe(0)

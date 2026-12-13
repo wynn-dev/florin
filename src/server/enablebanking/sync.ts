@@ -491,7 +491,7 @@ export function applyRows(
     const reserved = new Set(replacements.values())
     fresh = fresh.filter((row) => !reserved.has(row))
     const claimed = new Set<number>()
-    const restoredPayees = new Map<number, string | null>()
+    const restored = new Map<number, typeof transactions.$inferSelect>()
     for (const { row: p, bankDate } of pending) {
       const wasCancelled = cancelled.has(p.importedId!)
       const candidates = wasCancelled ? [] : fresh
@@ -530,7 +530,13 @@ export function applyRows(
       if (origin === "unknown") continue
       if (origin === "manual") {
         if (wasCancelled) claimed.add(p.id)
-        else if (p.pendingBankDate) restoredPayees.set(p.id, p.importedPayee)
+        else if (p.pendingBankDate)
+          restored.set(p.id, {
+            ...p,
+            date: bankDate,
+            amount: p.pendingBankAmount ?? p.amount,
+            status: p.statusBeforeMatch ?? "cleared",
+          })
         tx.update(transactions)
           .set({
             legacyHoldOrigin: null,
@@ -566,14 +572,19 @@ export function applyRows(
           )
         )
         .all()
-        .filter((t) => !t.importedId || !BANK_ID.test(t.importedId))
+        .filter(
+          (t) =>
+            !restored.has(t.id) &&
+            (!t.importedId || !BANK_ID.test(t.importedId))
+        )
+        .concat([...restored.values()])
       fresh = fresh.filter((row) => {
         const m = unlinked
           .filter(
             (t) =>
               !claimed.has(t.id) &&
-              (!restoredPayees.has(t.id) ||
-                restoredPayees.get(t.id) === (row.payee || null)) &&
+              (!restored.has(t.id) ||
+                t.importedPayee === (row.payee || null)) &&
               t.amount === row.amount &&
               daysApart(t.date, row.date) <= 3
           )
