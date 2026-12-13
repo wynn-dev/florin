@@ -269,47 +269,57 @@ type LedgerRow = typeof transactions.$inferSelect
 type Choices = { row: LedgerRow; bankDate: string; candidates: Row[] }
 
 function assignRows(entries: Choices[]) {
-  const choices = new Map<LedgerRow, Row[]>()
-  const owners = new Map<Row, LedgerRow>()
-  const unmatched = new Set(entries.map(({ row }) => row))
-  const pairs = entries.flatMap(({ row, bankDate, candidates }) =>
-    candidates.map((candidate) => ({
+  type Match = { row: LedgerRow; candidate: Row; score: bigint }
+  type Path = { gain: bigint; last?: Match; previous?: Path }
+  const choices = new Map<LedgerRow, Match[]>()
+  const owners = new Map<Row, Match>()
+  const named = BigInt(7 * entries.length + 1)
+  const matched = named * named
+  const exact = matched * named
+  for (const { row, bankDate, candidates } of entries) {
+    if (!candidates.length) continue
+    choices.set(
       row,
-      candidate,
-      exact:
-        BANK_ID.test(row.importedId ?? "") &&
-        candidate.amount === (row.pendingBankAmount ?? row.amount) &&
-        candidate.payee.toLowerCase() ===
-          (row.importedPayee?.toLowerCase() ?? ""),
-      named: row.notes !== "" && row.notes === candidate.notes,
-      distance: daysApart(bankDate, candidate.date),
-    }))
-  )
-  pairs.sort(
-    (left, right) =>
-      Number(right.exact) - Number(left.exact) ||
-      Number(right.named) - Number(left.named) ||
-      left.distance - right.distance
-  )
-  for (const { row, candidate } of pairs) {
-    if (!choices.has(row)) choices.set(row, [])
-    choices.get(row)!.push(candidate)
-    if (owners.has(candidate) || !unmatched.delete(row)) continue
-    owners.set(candidate, row)
+      candidates.map((candidate) => {
+        let score = matched - BigInt(daysApart(bankDate, candidate.date))
+        if (row.notes && row.notes === candidate.notes) score += named
+        if (
+          BANK_ID.test(row.importedId ?? "") &&
+          candidate.amount === (row.pendingBankAmount ?? row.amount) &&
+          candidate.payee.toLowerCase() ===
+            (row.importedPayee?.toLowerCase() ?? "")
+        )
+          score += exact
+        return { row, candidate, score }
+      })
+    )
+    let best: Path = { gain: 0n }
+    const paths = new Map<LedgerRow, Path>([[row, best]])
+    const queue = new Set([row])
+    for (const current of queue) {
+      queue.delete(current)
+      const previous = paths.get(current)!
+      for (const last of choices.get(current)!) {
+        const owner = owners.get(last.candidate)
+        if (owner?.row === current) continue
+        const gain = previous.gain + last.score - (owner?.score ?? 0n)
+        const path = { gain, last, previous }
+        if (gain > best.gain) best = path
+        if (!owner) continue
+        const prior = paths.get(owner.row)
+        if (prior && prior.gain >= gain) continue
+        paths.set(owner.row, path)
+        queue.add(owner.row)
+      }
+    }
+    while (best.last) {
+      owners.set(best.last.candidate, best.last)
+      best = best.previous!
+    }
   }
-  function assign(row: LedgerRow, visited: Set<LedgerRow>): boolean {
-    if (visited.has(row)) return false
-    visited.add(row)
-    const candidates = choices.get(row) ?? []
-    const match =
-      candidates.find((candidate) => !owners.has(candidate)) ??
-      candidates.find((candidate) => assign(owners.get(candidate)!, visited))
-    if (!match) return false
-    owners.set(match, row)
-    return true
-  }
-  for (const row of unmatched) assign(row, new Set())
-  return owners
+  return new Map(
+    [...owners].map(([candidate, match]) => [candidate, match.row])
+  )
 }
 
 function pendingBankRows(accountId: number) {

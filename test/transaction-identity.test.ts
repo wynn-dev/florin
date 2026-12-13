@@ -638,6 +638,76 @@ test.each(["dropped", "pending", "booked", "same payee", "same amount"])(
   }
 )
 
+test.each([true, false])(
+  "two weak bookings cannot displace an exact refund, refund first: %s",
+  (first) => {
+    const accountId = account(`Sender ${first}`)
+    const transferAccountId = account(`Recipient ${first}`)
+    const sync = (rows: Parameters<typeof applyRows>[2]) =>
+      applyRows(bank, transferAccountId, rows, null)
+    const refund = {
+      date,
+      payee: "Checking",
+      amount: 9000,
+      notes: "Refund",
+      importedId: "er:refund",
+      status: "pending" as const,
+      cancelled: false,
+    }
+    if (first) sync([refund])
+    const { transferId } = data.createTransaction("person", {
+      accountId,
+      transferAccountId,
+      date,
+      amount: -10000,
+      notes: "rent",
+      status: "cleared",
+    })
+    const transfer = {
+      ...refund,
+      amount: 10000,
+      notes: "rent",
+      importedId: "er:rent",
+    }
+    expect(sync([refund, transfer]).matched).toBe(1)
+    const refundId = data
+      .listTransactions({ accountId: transferAccountId })
+      .items.find((item) => item.importedId === refund.importedId)!.id
+    const paid = {
+      ...refund,
+      status: "cleared" as const,
+      importedId: "er:paid",
+    }
+    const extra = {
+      ...paid,
+      payee: "Shop",
+      notes: "Separate",
+      amount: 8500,
+      importedId: "er:extra",
+    }
+    const bookings = first ? [paid, extra] : [extra, paid]
+    expect(sync(bookings)).toMatchObject({ updated: 1, added: 1 })
+    closeDatabase()
+    expect(sync(bookings.reverse()).added).toBe(0)
+    expect(data.getTransaction(refundId)).toMatchObject({
+      importedId: paid.importedId,
+      amount: 9000,
+      notes: "Refund",
+    })
+    expect(data.getTransaction(transferId!)).toMatchObject({
+      amount: 10000,
+      importedId: null,
+      notes: "rent",
+      status: "cleared",
+    })
+    expect(data.getAccount(transferAccountId).clearedBalance).toBe(27500)
+    expect(
+      data.getAccount(accountId).balance +
+        data.getAccount(transferAccountId).balance
+    ).toBe(17500)
+  }
+)
+
 test("delete refuses the whole selection if Undo cannot recreate an old imbalance", () => {
   const accountId = account("Legacy transfer")
   const transferAccountId = account("Legacy mirror")

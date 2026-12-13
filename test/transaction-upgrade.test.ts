@@ -375,6 +375,37 @@ test.each(["unlink", "redirect", "both"])(
   }
 )
 
+test.each(["earlier drop", "later drop", "later delete"])(
+  "a missing predecessor constrains when the next ID could be reused: %s",
+  (operation) => {
+    const old = legacyLedger()
+    old.exec(`
+      INSERT INTO accounts (name, type, currency, on_budget) VALUES
+        ('Current', 'checking', 'EUR', 1), ('Savings', 'checking', 'EUR', 1);
+      INSERT INTO transactions (id, account_id, date, amount, imported_id, status) VALUES
+        (1, 1, '${date}', -100, 'er:other', 'cleared'), (2, 2, '${date}', 200, NULL, 'cleared'),
+        (4, 1, '${date}', -5000, 'pend:hold', 'pending');
+      INSERT INTO changes (actor, action, entity, entity_id, summary, detail) VALUES
+        ('person', 'create', 'transaction', 1, 'Purchase', 'Added'),
+        ('person', 'create', 'transaction', 2, 'Deposit', 'Added'),
+        ('${actor}', 'create', 'transaction', 3, 'Other hold', 'Added'),
+        ('${actor}', 'create', 'transaction', 4, 'Hold', 'Added'),
+        ('${actor}', 'delete', 'transaction', NULL, 'Removed one hold', NULL),
+        ('person', 'update', 'transaction', 2, 'Transfer', 'Made a transfer to Current'),
+        ('person', 'update', 'transaction', 2, 'Unlink', 'No longer a transfer'),
+        ('${actor}', 'update', 'transaction', NULL, 'Matched', NULL);
+    `)
+    if (operation !== "earlier drop")
+      old.exec(`INSERT INTO changes (actor, action, entity, entity_id, summary) VALUES
+        ('${operation === "later drop" ? actor : "person"}', 'delete', 'transaction', ${operation === "later drop" ? "NULL" : 3}, 'Removed one hold')`)
+    old.close()
+    const original = operation === "earlier drop"
+    expect(applyRows(actor, 1, [], null).removed).toBe(original ? 1 : 0)
+    expect(data.getAccount(1).balance).toBe(original ? -100 : -5100)
+    expect(data.getAccount(2).balance).toBe(200)
+  }
+)
+
 test("an actual counterpart edit can move a reused opening balance before a bank match", () => {
   const old = legacyLedger()
   old.exec(`

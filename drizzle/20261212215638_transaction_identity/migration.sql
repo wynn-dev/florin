@@ -114,6 +114,15 @@ SELECT t.id, `account_id`, `date`, `amount`, `payee_id`, `category_id`, `notes`,
         LEFT JOIN leg_edits partner ON partner.leg = original.transfer_id
         WHERE s.id > last_create AND t.id >= s.minimum_id
           AND (NOT bank_created OR s.prior_drop > last_create)
+          AND (t.id = 1 OR s.later_drop IS NOT NULL OR EXISTS (SELECT 1 FROM transactions WHERE id = t.id - 1)
+            OR EXISTS (
+              SELECT 1 FROM leg_edits loss
+              LEFT JOIN recorded editor ON editor.entity_id = loss.leg
+              LEFT JOIN recorded predecessor ON predecessor.entity_id = t.id - 1
+              WHERE loss.released > s.id AND (predecessor.last_delete > s.id OR
+                (loss.leg <> t.id - 1 AND (editor.first_create IS NULL OR editor.first_create > loss.released
+                  OR predecessor.first_create IS NULL OR predecessor.first_create > loss.released)))
+            ))
           AND ((s.entity = 'account' AND (s.entity_id = t.account_id OR current.direct_move > s.id OR EXISTS (
             SELECT 1 FROM changes link JOIN events redirect ON redirect.id > link.id
               AND redirect.entity = 'transaction' AND redirect.action = 'update' AND redirect.can_insert
