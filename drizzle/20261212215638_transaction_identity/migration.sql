@@ -26,6 +26,7 @@ CREATE TABLE `__new_transactions` (
 WITH recorded AS MATERIALIZED (
   SELECT entity_id, min(id) FILTER (WHERE action = 'create') AS first_create,
     max(id) FILTER (WHERE action = 'create') AS last_create,
+    min(actor = 'bank-sync' OR actor GLOB 'bank-sync:*') FILTER (WHERE action = 'create') AS bank_created,
     max(id) FILTER (WHERE action = 'delete') AS last_delete
   FROM changes
   WHERE entity = 'transaction' AND action IN ('create', 'delete') AND entity_id IS NOT NULL
@@ -49,13 +50,17 @@ WITH recorded AS MATERIALIZED (
   SELECT first_id, max(max(loss)) OVER (ORDER BY first_id) AS cutoff
   FROM thresholds GROUP BY first_id
 ), logged_bound AS (
-  SELECT coalesce(max(losses.id), 0) AS cutoff FROM losses
+  SELECT coalesce(max(losses.id), 0) AS cutoff,
+    coalesce(max(losses.id) FILTER (WHERE source_id IS NULL), 0) AS unattributed_delete
+  FROM losses
   LEFT JOIN recorded ON recorded.entity_id = source_id AND first_create < losses.id
   WHERE first_create IS NULL
 )
 INSERT INTO `__new_transactions`(`id`, `account_id`, `date`, `amount`, `payee_id`, `category_id`, `notes`, `status`, `transfer_id`, `imported_id`, `imported_payee`, `booked_date`, `created_at`, `history_after`)
 SELECT t.id, `account_id`, `date`, `amount`, `payee_id`, `category_id`, `notes`, `status`, `transfer_id`, `imported_id`, `imported_payee`, `booked_date`, `created_at`,
   CASE WHEN last_create IS NULL THEN bounds.cutoff
+    WHEN bank_created AND t.imported_id IS NOT NULL
+      AND last_create > max(unattributed_delete, coalesce(last_delete, 0)) THEN last_create - 1
     ELSE max(last_create - 1, min(bounds.cutoff, max(logged_bound.cutoff, coalesce(last_delete, 0)))) END
 FROM transactions t JOIN bounds ON first_id = t.id
 LEFT JOIN recorded ON entity_id = t.id CROSS JOIN logged_bound;--> statement-breakpoint

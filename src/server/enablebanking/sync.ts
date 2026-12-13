@@ -263,6 +263,16 @@ const daysApart = (a: string, b: string) =>
 /** Ids florin gives bank rows; any other row (typed in, or from a CSV) has no bank id yet. */
 const BANK_ID = /^(er|h|pend|eb):/
 
+const pendingDate = sql<string>`coalesce(${transactions.pendingBankDate}, ${transactions.date})`
+
+function pendingBankRows(accountId: number) {
+  return and(
+    eq(transactions.accountId, accountId),
+    eq(transactions.status, "pending"),
+    sql`(${transactions.importedId} like 'er:%' or ${transactions.importedId} like 'pend:%')`
+  )
+}
+
 function creator(tx: Pick<ReturnType<typeof db>, "select">, id: number) {
   return tx
     .select({ actor: changes.actor })
@@ -397,18 +407,11 @@ export function applyRows(
 
     // Pending rows the bank no longer reports as pending.
     const pending = tx
-      .select()
+      .select({ row: transactions, bankDate: pendingDate })
       .from(transactions)
-      .where(
-        and(
-          eq(transactions.accountId, accountId),
-          eq(transactions.status, "pending"),
-          sql`(${transactions.importedId} like 'er:%' or ${transactions.importedId} like 'pend:%')`
-        )
-      )
+      .where(pendingBankRows(accountId))
       .all()
-    for (const p of pending) {
-      const bankDate = p.pendingBankDate ?? p.date
+    for (const { row: p, bankDate } of pending) {
       const bankAmount = p.pendingBankAmount ?? p.amount
       if (settled.has(p.id) || (from && bankDate < from)) continue
       const payee = p.importedPayee?.toLowerCase() ?? ""
@@ -572,11 +575,7 @@ function setOpeningBalance(
     bankBalance - (includesPending ? account.balance : account.clearedBalance)
   if (diff === 0) return
   const first = db()
-    .select({
-      date: sql<
-        string | null
-      >`min(coalesce(${transactions.pendingBankDate}, ${transactions.date}))`,
-    })
+    .select({ date: sql<string | null>`min(${transactions.date})` })
     .from(transactions)
     .where(eq(transactions.accountId, accountId))
     .get()?.date
@@ -603,15 +602,9 @@ async function syncAccount(
   // Later syncs start a little before the last booked day, and no later than
   // the oldest pending row, so the bank's answer covers every one of them.
   const oldestPending = db()
-    .select({ date: sql<string | null>`min(${transactions.date})` })
+    .select({ date: sql<string | null>`min(${pendingDate})` })
     .from(transactions)
-    .where(
-      and(
-        eq(transactions.accountId, acc.accountId),
-        eq(transactions.status, "pending"),
-        sql`(${transactions.importedId} like 'er:%' or ${transactions.importedId} like 'pend:%')`
-      )
-    )
+    .where(pendingBankRows(acc.accountId))
     .get()?.date
   const start = acc.lastSyncedAt
     ? [

@@ -16,6 +16,7 @@ import {
   syncLink,
 } from "@/server/enablebanking"
 import {
+  applyRows,
   mapTransactions,
   parseAmount,
   pickBalance,
@@ -476,6 +477,62 @@ describe("pending transactions", () => {
 })
 
 describe("holds that stay pending past the overlap", () => {
+  test.each(["booked", "dropped"])(
+    "a %s transfer uses the revised bank date for the incremental window",
+    async (outcome) => {
+      const accountId = data.createAccount("person", {
+        name: `Sender ${outcome}`,
+        type: "checking",
+      }).id
+      const before = data.getAccount(currentAccountId).balance
+      const transfer = data.createTransaction("person", {
+        accountId,
+        transferAccountId: currentAccountId,
+        date: day(-10),
+        amount: -10000,
+      })
+      const hold = {
+        date: day(-10),
+        amount: 10000,
+        importedId: `er:hold-${outcome}`,
+        payee: "Sender",
+        status: "pending" as const,
+        cancelled: false,
+      }
+      for (const date of [hold.date, day(-12)])
+        applyRows(
+          "bank-sync:Nordea",
+          currentAccountId,
+          [{ ...hold, date }],
+          day(-14)
+        )
+      if (outcome === "booked")
+        current.transactions.push(
+          on("child-benefit", -8, {
+            entry_reference: "final-window",
+            transaction_amount: { amount: "100.00", currency: "EUR" },
+          })
+        )
+      fake.state.requests.length = 0
+      const result = await syncLink(linkId, { psu: PSU })
+      const first = fake
+        .requestsTo("/accounts")
+        .find((request) => request.path.endsWith("/transactions"))!
+      expect(first.query.get("date_from")).toBe(day(-12))
+      expect(result).toMatchObject({
+        added: 0,
+        updated: outcome === "booked" ? 1 : 0,
+        error: null,
+      })
+      expect(data.getTransaction(transfer.transferId!)).toMatchObject({
+        importedId: outcome === "booked" ? "er:final-window" : null,
+        status: "cleared",
+        amount: 10000,
+      })
+      expect(data.getAccount(currentAccountId).balance).toBe(before + 10000)
+    }
+  )
+
   test("a long hold that books, or is dropped, is still reconciled", async () => {
     const before = txs(currentAccountId).length
     // Imported weeks ago, while they were recent; much has booked since.

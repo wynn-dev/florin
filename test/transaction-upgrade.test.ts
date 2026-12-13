@@ -77,6 +77,65 @@ test.each([
   expect(data.getAccount(1).balance).toBe(extra ? -400 : -100)
 })
 
+test.each(["update", "delete"])(
+  "a generated leg's %s cannot remove an imported counterpart",
+  (action) => {
+    const old = legacyLedger()
+    old.exec(`
+    INSERT INTO accounts (name, type, currency, on_budget) VALUES
+      ('Current', 'checking', 'EUR', 1), ('Savings', 'checking', 'EUR', 1);
+    INSERT INTO transactions (account_id, date, amount, transfer_id, imported_id, status) VALUES
+      (1, '${date}', -100, 2, NULL, 'cleared'), (2, '${date}', 100, 1, NULL, 'cleared'),
+      (1, '${date}', -5000, NULL, 'pend:hold', 'pending');
+    INSERT INTO changes (batch, actor, action, entity, entity_id, summary) VALUES
+      (1, 'person', 'create', 'account', 1, 'Current'),
+      (2, 'person', 'create', 'account', 2, 'Savings'),
+      (3, 'person', 'create', 'transaction', 1, 'Transfer'),
+      (4, '${actor}', 'create', 'transaction', 3, 'Hold'),
+      (5, 'person', '${action}', 'transaction', 2, 'Other leg');
+  `)
+    if (action === "delete")
+      old.exec(`
+    DELETE FROM transactions WHERE id IN (1, 2);
+    INSERT INTO changes (batch, actor, action, entity, entity_id, summary) VALUES
+      (6, 'person', 'create', 'account', 3, 'New account');
+    INSERT INTO accounts (name, type, currency, on_budget) VALUES ('New account', 'checking', 'EUR', 1);
+  `)
+    else
+      old.exec(`
+    INSERT INTO changes (batch, actor, action, entity, entity_id, summary) VALUES
+      (6, 'person', 'update', 'transaction', 1, 'Memo');
+  `)
+    old.close()
+    expect(data.getActivityEntry(4).transactions).toBe(1)
+    expect(applyRows(actor, 1, [], null).removed).toBe(1)
+    expect(data.getAccount(1).balance).toBe(action === "delete" ? 0 : -100)
+  }
+)
+
+test.each(["direct", "aggregate"])(
+  "a %s deletion can separate a bank import from a later matched mirror",
+  (kind) => {
+    const old = legacyLedger()
+    old.exec(`
+    INSERT INTO accounts (name, type, currency, on_budget) VALUES
+      ('Current', 'checking', 'EUR', 1), ('Savings', 'checking', 'EUR', 1);
+    INSERT INTO transactions (account_id, date, amount, transfer_id, imported_id, status) VALUES
+      (1, '${date}', -100, 2, NULL, 'cleared'), (2, '${date}', 100, 1, 'pend:matched', 'pending');
+    INSERT INTO changes (batch, actor, action, entity, entity_id, summary) VALUES
+      (1, 'person', 'create', 'transaction', 1, 'Purchase'),
+      (2, '${actor}', 'create', 'transaction', 2, 'Old hold'),
+      (3, '${kind === "direct" ? "person" : actor}', 'delete', 'transaction', ${kind === "direct" ? 2 : "NULL"}, 'Removed'),
+      (4, 'person', 'update', 'transaction', 1, 'New transfer'),
+      (5, '${actor}', 'update', 'transaction', NULL, 'Matched');
+  `)
+    old.close()
+    expect(data.getActivityEntry(2).transactions).toBe(0)
+    expect(applyRows(actor, 2, [], null).removed).toBe(0)
+    expect(data.getTransaction(2).transferId).toBe(1)
+  }
+)
+
 test("deleting another logged transaction cannot erase a bank hold's creator", () => {
   const old = legacyLedger()
   old.exec(`
