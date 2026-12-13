@@ -136,6 +136,69 @@ test.each(["direct", "aggregate"])(
   }
 )
 
+test.each(["rename", "opening", "broker", "mirror"])(
+  "a different dropped hold followed by %s cannot create a pending bank replacement",
+  (operation) => {
+    const old = legacyLedger()
+    old.exec(`
+      INSERT INTO accounts (name, type, currency, on_budget) VALUES ('Main', 'checking', 'EUR', 1);
+      INSERT INTO transactions (account_id, date, amount, imported_id, status) VALUES
+        (1, '${date}', -5000, 'pend:hold', 'pending');
+      INSERT INTO changes (batch, actor, action, entity, entity_id, summary) VALUES
+        (1, 'person', 'create', 'account', 1, 'Current'),
+        (2, '${actor}', 'create', 'transaction', 1, 'Hold'),
+        (2, '${actor}', 'create', 'transaction', 2, 'Other hold'),
+        (4, '${actor}', 'delete', 'transaction', NULL, 'Removed one hold');
+    `)
+    if (operation === "rename")
+      old.exec(`
+      INSERT INTO changes (batch, actor, action, entity, entity_id, summary) VALUES
+        (5, 'person', 'update', 'account', 1, 'Main');
+    `)
+    else
+      old.exec(`
+      INSERT INTO accounts (name, type, currency, on_budget) VALUES ('Other', 'checking', 'EUR', 1);
+      INSERT INTO transactions (account_id, date, amount) VALUES (2, '${date}', 600);
+      INSERT INTO changes (batch, actor, action, entity, entity_id, summary) VALUES
+        (5, '${actor}', 'update', 'transaction', NULL, 'Earlier match'),
+        (6, '${operation === "broker" ? "ibkr" : "person"}', 'create', 'account', 2, 'Other');
+    `)
+    if (operation === "mirror")
+      old.exec(`
+      INSERT INTO transactions (account_id, date, amount, transfer_id) VALUES (1, '${date}', -600, 2);
+      UPDATE transactions SET transfer_id = 3 WHERE id = 2;
+      INSERT INTO changes (batch, actor, action, entity, entity_id, summary) VALUES
+        (7, 'person', 'update', 'transaction', 2, 'Transfer');
+    `)
+    old.close()
+    expect(data.getActivityEntry(2).transactions).toBe(1)
+    expect(applyRows(actor, 1, [], null).removed).toBe(1)
+    expect(data.getAccount(1).balance).toBe(operation === "mirror" ? -600 : 0)
+  }
+)
+
+test("a manual match after a reused bank ID is unmatched, not deleted", () => {
+  const old = legacyLedger()
+  old.exec(`
+    INSERT INTO accounts (name, type, currency, on_budget) VALUES ('Current', 'checking', 'EUR', 1);
+    INSERT INTO transactions (account_id, date, amount, imported_id, status) VALUES
+      (1, '${date}', -5000, 'er:match', 'pending');
+    INSERT INTO changes (batch, actor, action, entity, entity_id, summary) VALUES
+      (1, '${actor}', 'create', 'transaction', 1, 'Old hold'),
+      (2, '${actor}', 'delete', 'transaction', NULL, 'Removed'),
+      (3, 'person', 'create', 'transaction', 1, 'Manual'),
+      (4, '${actor}', 'update', 'transaction', NULL, 'Matched');
+  `)
+  old.close()
+  expect(data.getActivityEntry(1).transactions).toBe(0)
+  expect(applyRows(actor, 1, [], null).removed).toBe(0)
+  expect(data.getTransaction(1)).toMatchObject({
+    amount: -5000,
+    status: "cleared",
+    importedId: null,
+  })
+})
+
 test("deleting another logged transaction cannot erase a bank hold's creator", () => {
   const old = legacyLedger()
   old.exec(`

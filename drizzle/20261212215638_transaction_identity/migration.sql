@@ -31,23 +31,34 @@ WITH recorded AS MATERIALIZED (
   FROM changes
   WHERE entity = 'transaction' AND action IN ('create', 'delete') AND entity_id IS NOT NULL
   GROUP BY entity_id
-), events AS (
+), bank_matches AS (
+  SELECT max(id) AS last_match FROM changes
+  WHERE entity = 'transaction' AND action = 'update' AND entity_id IS NULL
+    AND (actor = 'bank-sync' OR actor GLOB 'bank-sync:*')
+), operations AS (
   SELECT id, action, entity, entity_id,
-    min(CASE WHEN action IN ('create', 'update') THEN
-      CASE WHEN entity = 'account' THEN 0 ELSE entity_id END
-    END) OVER (ORDER BY id ROWS BETWEEN 1 FOLLOWING AND UNBOUNDED FOLLOWING) AS later_source
+    CASE WHEN entity = 'account' AND (action = 'create' OR (action = 'update' AND actor = 'ibkr')) THEN 0
+         WHEN entity = 'transaction' AND action IN ('create', 'update') THEN entity_id END AS source
   FROM changes
   WHERE entity IN ('account', 'transaction') AND related_id IS NULL
+), events AS (
+  SELECT id, action, entity, entity_id,
+    min(source) OVER later AS later_source,
+    min(source) FILTER (WHERE id < last_match) OVER later AS matched_source
+  FROM operations CROSS JOIN bank_matches
+  WINDOW later AS (ORDER BY id ROWS BETWEEN 1 FOLLOWING AND UNBOUNDED FOLLOWING)
 ), losses AS MATERIALIZED (
-  SELECT id, later_source, CASE WHEN action = 'delete' THEN 0 ELSE entity_id END AS survivor,
+  SELECT id, later_source, matched_source, CASE WHEN action = 'delete' THEN 0 ELSE entity_id END AS survivor,
     CASE WHEN entity = 'transaction' THEN entity_id END AS source_id
   FROM events WHERE later_source IS NOT NULL AND
     (action = 'delete' OR (entity = 'transaction' AND action = 'update' AND entity_id IS NOT NULL))
 ), thresholds AS (
-  SELECT max(survivor, later_source) + 1 AS first_id, id AS loss FROM losses
-  UNION ALL SELECT id, 0 FROM transactions
+  SELECT max(survivor, later_source) + 1 AS first_id, id AS loss, 0 AS pending_loss FROM losses
+  UNION ALL SELECT max(survivor, matched_source) + 1, 0, id FROM losses WHERE matched_source IS NOT NULL
+  UNION ALL SELECT id, 0, 0 FROM transactions
 ), bounds AS (
-  SELECT first_id, max(max(loss)) OVER (ORDER BY first_id) AS cutoff
+  SELECT first_id, max(max(loss)) OVER (ORDER BY first_id) AS cutoff,
+    max(max(pending_loss)) OVER (ORDER BY first_id) AS pending_cutoff
   FROM thresholds GROUP BY first_id
 ), logged_bound AS (
   SELECT coalesce(max(losses.id), 0) AS cutoff,
@@ -59,6 +70,10 @@ WITH recorded AS MATERIALIZED (
 INSERT INTO `__new_transactions`(`id`, `account_id`, `date`, `amount`, `payee_id`, `category_id`, `notes`, `status`, `transfer_id`, `imported_id`, `imported_payee`, `booked_date`, `created_at`, `history_after`)
 SELECT t.id, `account_id`, `date`, `amount`, `payee_id`, `category_id`, `notes`, `status`, `transfer_id`, `imported_id`, `imported_payee`, `booked_date`, `created_at`,
   CASE WHEN last_create IS NULL THEN bounds.cutoff
+    WHEN t.status = 'pending' AND (t.imported_id GLOB 'pend:*' OR t.imported_id GLOB 'er:*')
+      AND last_create > max(bounds.pending_cutoff, coalesce(last_delete, 0))
+      AND NOT EXISTS (SELECT 1 FROM changes WHERE entity = 'account' AND entity_id = t.account_id
+        AND action = 'delete' AND id > last_create) THEN last_create - 1
     WHEN bank_created AND t.imported_id IS NOT NULL
       AND last_create > max(unattributed_delete, coalesce(last_delete, 0)) THEN last_create - 1
     ELSE max(last_create - 1, min(bounds.cutoff, max(logged_bound.cutoff, coalesce(last_delete, 0)))) END
