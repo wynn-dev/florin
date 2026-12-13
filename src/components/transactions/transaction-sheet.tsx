@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useLayoutEffect, useRef, useState } from "react"
 import { useForm } from "@tanstack/react-form"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { ChevronDownIcon, XIcon } from "lucide-react"
@@ -13,6 +13,7 @@ import {
   today,
 } from "@/lib/format"
 import { useEditorLayout, watchEditor } from "@/embedded/editor-layout"
+import { trackEditor } from "@/embedded/navigation"
 import { embedded } from "@/lib/platform"
 import { AmountInput } from "@/components/amount-input"
 import { CategoryPicker } from "@/components/category-picker"
@@ -101,6 +102,7 @@ export function TransactionSheet({
   const body = (
     <TransactionForm
       key={`${editing?.id ?? "new"}-${open}`}
+      open={open}
       transaction={editing ?? null}
       defaultAccountId={defaultAccountId}
       onDone={() => onOpenChange(false)}
@@ -191,11 +193,13 @@ export function initialValues(
 }
 
 function TransactionForm({
+  open,
   transaction: t,
   defaultAccountId,
   onDone,
   onNext,
 }: {
+  open: boolean
   transaction: Transaction | null
   defaultAccountId?: number
   onDone: () => void
@@ -229,6 +233,9 @@ function TransactionForm({
       }
     },
   })
+  useLayoutEffect(() => {
+    if (embedded && open) return trackEditor(t?.id ?? null, form.store)
+  }, [open, t?.id, form.store])
 
   return (
     <form

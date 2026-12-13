@@ -1,5 +1,7 @@
 import { expect, test, vi } from "vitest"
+import { FormApi } from "@tanstack/react-form"
 import { connect, initialPath } from "@/embedded/bridge"
+import { reportNavigation, trackEditor } from "@/embedded/navigation"
 
 function fixture() {
   const back = vi.fn()
@@ -24,6 +26,76 @@ test("only a positive exact transaction id can enter memory navigation", async (
   await receive({ type: "start", open: 60 })
   expect(mount).toHaveBeenCalledOnce()
   expect(send).toHaveBeenCalledWith({ type: "error" })
+})
+
+test.each([59, null])(
+  "navigation protects editor %s before Find without sending draft fields",
+  async (editorId) => {
+    const { client, send, receive } = fixture()
+    await receive(
+      editorId ? { type: "start", open: editorId } : { type: "start" }
+    )
+    let canGoBack = false
+    const notify = reportNavigation(client.send, () => canGoBack)
+    const form = new FormApi({
+      defaultValues: { notes: "", amount: null as number | null },
+    })
+    const unmount = form.mount()
+    const close = trackEditor(editorId, form.store)
+    if (editorId) form.setFieldValue("notes", "private draft")
+    else form.setFieldValue("amount", 12000)
+    client.send({ type: "find" })
+    canGoBack = true
+    notify()
+    form.setFieldValue("notes", "another change")
+    close()
+    unmount()
+    const initial = {
+      type: "navigation",
+      canGoBack: false,
+      editorId: null,
+      dirty: false,
+    }
+    expect(send.mock.calls).toEqual([
+      [initial],
+      [{ ...initial, editorId }],
+      [{ ...initial, editorId, dirty: true }],
+      [{ type: "find" }],
+      [{ ...initial, editorId, dirty: true, canGoBack: true }],
+      [{ ...initial, canGoBack: true }],
+    ])
+    const legacy = send.mock.calls.map(([message]) => {
+      if (message.type === "find") return "find"
+      if (
+        message.type === "navigation" &&
+        typeof message.canGoBack === "boolean"
+      )
+        return message.canGoBack
+      throw new Error("unsupported message")
+    })
+    expect(legacy).toEqual([false, false, false, "find", true, true])
+  }
+)
+
+test("a consumed editor cannot clear or dirty its successor", () => {
+  const send = vi.fn()
+  reportNavigation(send, () => false)
+  const old = new FormApi({ defaultValues: { amount: 10 } })
+  const next = new FormApi({ defaultValues: { amount: 20 } })
+  const unmount = [old.mount(), next.mount()]
+  const saved = trackEditor(1, old.store)
+  old.setFieldValue("amount", 11)
+  const close = trackEditor(2, next.store)
+  saved()
+  old.setFieldValue("amount", 12)
+  expect(send).toHaveBeenLastCalledWith({
+    type: "navigation",
+    canGoBack: false,
+    editorId: 2,
+    dirty: false,
+  })
+  close()
+  unmount.forEach((dispose) => dispose())
 })
 
 test("operation messages contain no headers or credentials; replies match by id", async () => {

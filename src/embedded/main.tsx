@@ -28,6 +28,7 @@ import { Route as settings } from "@/routes/_app/settings"
 import { queries } from "@/lib/api"
 import { setLocale, setTimeZone } from "@/lib/format"
 import { launch } from "./transport"
+import { reportNavigation } from "./navigation"
 import "./styles.css"
 
 function Money() {
@@ -79,13 +80,19 @@ const routeTree = root.addChildren([
 ])
 
 const channel = launch(async (path) => {
+  const history = createMemoryHistory({ initialEntries: [path] })
+  history.subscribe(
+    reportNavigation(
+      (message) => channel?.send(message),
+      () => history.canGoBack()
+    )
+  )
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false, staleTime: 30000 } },
   })
   const preferences = await queryClient.ensureQueryData(queries.settings())
   setLocale(preferences.locale || "en-GB")
   setTimeZone(preferences.timeZone || undefined)
-  const history = createMemoryHistory({ initialEntries: [path] })
   const router = createRouter({
     routeTree,
     history,
@@ -93,10 +100,6 @@ const channel = launch(async (path) => {
     origin: "https://money.invalid",
     scrollRestoration: false,
   })
-  const notify = () =>
-    channel?.send({ type: "navigation", canGoBack: history.canGoBack() })
-  history.subscribe(notify)
-  notify()
   for (const event of ["click", "auxclick"])
     document.addEventListener(event, (e) => {
       if (e.target instanceof Element && e.target.closest("a"))
