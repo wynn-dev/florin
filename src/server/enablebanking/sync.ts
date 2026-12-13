@@ -359,10 +359,19 @@ export function applyRows(
       settled.add(existing.id)
       if (
         existing.statusBeforeMatch &&
-        existing.transferId &&
+        (existing.transferId || existing.pendingBankDate) &&
         row.status === "pending"
-      )
+      ) {
+        if (
+          existing.pendingBankDate !== row.date ||
+          existing.pendingBankAmount !== row.amount
+        )
+          tx.update(transactions)
+            .set({ pendingBankDate: row.date, pendingBankAmount: row.amount })
+            .where(eq(transactions.id, existing.id))
+            .run()
         continue
+      }
       if (
         row.status !== "pending" ||
         existing.amount !== row.amount ||
@@ -374,6 +383,8 @@ export function applyRows(
             status: row.status,
             statusBeforeMatch:
               row.status === "pending" ? existing.statusBeforeMatch : null,
+            pendingBankDate: null,
+            pendingBankAmount: null,
             amount: row.amount,
             date: row.date,
             bookedDate: row.bookedDate ?? null,
@@ -397,19 +408,21 @@ export function applyRows(
       )
       .all()
     for (const p of pending) {
-      if (settled.has(p.id) || (from && p.date < from)) continue
+      const bankDate = p.pendingBankDate ?? p.date
+      const bankAmount = p.pendingBankAmount ?? p.amount
+      if (settled.has(p.id) || (from && bankDate < from)) continue
       const payee = p.importedPayee?.toLowerCase() ?? ""
       const booked = fresh
         .filter(
           (r) =>
             r.status === "cleared" &&
-            Math.sign(r.amount) === Math.sign(p.amount) &&
-            daysApart(r.date, p.date) <= 7 &&
+            Math.sign(r.amount) === Math.sign(bankAmount) &&
+            daysApart(r.date, bankDate) <= 7 &&
             ((payee !== "" && r.payee.toLowerCase() === payee) ||
-              Math.abs(r.amount - p.amount) <= Math.abs(p.amount) * 0.2)
+              Math.abs(r.amount - bankAmount) <= Math.abs(bankAmount) * 0.2)
         )
         .sort(
-          (a, b) => daysApart(a.date, p.date) - daysApart(b.date, p.date)
+          (a, b) => daysApart(a.date, bankDate) - daysApart(b.date, bankDate)
         )[0]
       if (booked) {
         fresh = fresh.filter((r) => r !== booked)
@@ -418,6 +431,8 @@ export function applyRows(
           .set({
             importedId: booked.importedId,
             statusBeforeMatch: null,
+            pendingBankDate: null,
+            pendingBankAmount: null,
             status: "cleared",
             amount: booked.amount,
             date: booked.date,
@@ -435,6 +450,8 @@ export function applyRows(
         tx.update(transactions)
           .set({
             statusBeforeMatch: null,
+            pendingBankDate: null,
+            pendingBankAmount: null,
             importedId: null,
             importedPayee: null,
             bookedDate: null,
@@ -479,10 +496,13 @@ export function applyRows(
           )[0]
         if (!m) return true
         claimed.add(m.id)
+        const provisional = m.transferId && row.status === "pending"
         tx.update(transactions)
           .set({
             importedId: row.importedId,
             statusBeforeMatch: row.status === "pending" ? m.status : null,
+            pendingBankDate: provisional ? row.date : null,
+            pendingBankAmount: provisional ? row.amount : null,
             importedPayee: row.payee || null,
             bookedDate: row.bookedDate ?? null,
             status: row.status,
@@ -552,7 +572,11 @@ function setOpeningBalance(
     bankBalance - (includesPending ? account.balance : account.clearedBalance)
   if (diff === 0) return
   const first = db()
-    .select({ date: sql<string | null>`min(${transactions.date})` })
+    .select({
+      date: sql<
+        string | null
+      >`min(coalesce(${transactions.pendingBankDate}, ${transactions.date}))`,
+    })
     .from(transactions)
     .where(eq(transactions.accountId, accountId))
     .get()?.date

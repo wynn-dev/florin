@@ -140,6 +140,62 @@ test.each(["cleared", "pending"] as const)(
   }
 )
 
+test.each(["date", "amount"])(
+  "a revised bank %s matches a transfer booking under a new reference",
+  (revision) => {
+    const accountId = data.createAccount("person", {
+      name: `Sender ${revision}`,
+      type: "checking",
+      currency: revision === "amount" ? "USD" : "EUR",
+    }).id
+    const transferAccountId = account(`Recipient ${revision}`)
+    const transfer = data.createTransaction("mcp:Test", {
+      accountId,
+      transferAccountId,
+      date,
+      amount: -10000,
+      transferAmount: 10000,
+    })
+    const hold = {
+      date,
+      amount: 10000,
+      importedId: "er:hold",
+      payee: "Checking",
+      status: "pending" as const,
+      cancelled: false,
+    }
+    const revised =
+      revision === "date"
+        ? { ...hold, date: "2026-12-04" }
+        : { ...hold, amount: 14000 }
+    const booked = {
+      ...revised,
+      importedId: "er:final",
+      status: "cleared" as const,
+      date: revision === "date" ? "2026-12-09" : "2026-12-06",
+      payee: revision === "date" ? hold.payee : "Sender",
+    }
+    expect(applyRows(bank, transferAccountId, [hold], null).matched).toBe(1)
+    applyRows(bank, transferAccountId, [revised], null)
+    expect(data.getTransaction(transfer.transferId!)).toMatchObject({
+      date,
+      amount: 10000,
+    })
+    closeDatabase()
+    expect(applyRows(bank, transferAccountId, [booked], null)).toMatchObject({
+      added: 0,
+      updated: 1,
+    })
+    expect(data.getTransaction(transfer.transferId!)).toMatchObject({
+      importedId: booked.importedId,
+      status: "cleared",
+      date: booked.date,
+      amount: booked.amount,
+    })
+    expect(data.getAccount(transferAccountId).balance).toBe(booked.amount)
+  }
+)
+
 test("delete refuses the whole selection if Undo cannot recreate an old imbalance", () => {
   const accountId = account("Legacy transfer")
   const transferAccountId = account("Legacy mirror")

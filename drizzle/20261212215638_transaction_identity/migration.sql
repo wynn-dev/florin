@@ -3,6 +3,8 @@ CREATE TABLE `__new_transactions` (
 	`id` integer PRIMARY KEY AUTOINCREMENT,
 	`history_after` integer DEFAULT 0 NOT NULL,
 	`status_before_match` text,
+	`pending_bank_date` text,
+	`pending_bank_amount` integer,
 	`account_id` integer NOT NULL,
 	`date` text NOT NULL,
 	`amount` integer NOT NULL,
@@ -21,10 +23,12 @@ CREATE TABLE `__new_transactions` (
 	CONSTRAINT "transaction_id_safe" CHECK("id" <= 9007199254740991)
 );
 --> statement-breakpoint
-WITH creations AS MATERIALIZED (
-  SELECT entity_id, min(id) AS first_create, max(id) AS last_create
+WITH recorded AS MATERIALIZED (
+  SELECT entity_id, min(id) FILTER (WHERE action = 'create') AS first_create,
+    max(id) FILTER (WHERE action = 'create') AS last_create,
+    max(id) FILTER (WHERE action = 'delete') AS last_delete
   FROM changes
-  WHERE entity = 'transaction' AND action = 'create'
+  WHERE entity = 'transaction' AND action IN ('create', 'delete') AND entity_id IS NOT NULL
   GROUP BY entity_id
 ), events AS (
   SELECT id, action, entity, entity_id,
@@ -34,7 +38,8 @@ WITH creations AS MATERIALIZED (
   FROM changes
   WHERE entity IN ('account', 'transaction') AND related_id IS NULL
 ), losses AS MATERIALIZED (
-  SELECT id, later_source, CASE WHEN action = 'delete' THEN 0 ELSE entity_id END AS survivor
+  SELECT id, later_source, CASE WHEN action = 'delete' THEN 0 ELSE entity_id END AS survivor,
+    CASE WHEN entity = 'transaction' THEN entity_id END AS source_id
   FROM events WHERE later_source IS NOT NULL AND
     (action = 'delete' OR (entity = 'transaction' AND action = 'update' AND entity_id IS NOT NULL))
 ), thresholds AS (
@@ -45,15 +50,15 @@ WITH creations AS MATERIALIZED (
   FROM thresholds GROUP BY first_id
 ), logged_bound AS (
   SELECT coalesce(max(losses.id), 0) AS cutoff FROM losses
-  LEFT JOIN creations ON creations.entity_id = survivor AND first_create < losses.id
+  LEFT JOIN recorded ON recorded.entity_id = source_id AND first_create < losses.id
   WHERE first_create IS NULL
 )
 INSERT INTO `__new_transactions`(`id`, `account_id`, `date`, `amount`, `payee_id`, `category_id`, `notes`, `status`, `transfer_id`, `imported_id`, `imported_payee`, `booked_date`, `created_at`, `history_after`)
 SELECT t.id, `account_id`, `date`, `amount`, `payee_id`, `category_id`, `notes`, `status`, `transfer_id`, `imported_id`, `imported_payee`, `booked_date`, `created_at`,
   CASE WHEN last_create IS NULL THEN bounds.cutoff
-    ELSE max(last_create - 1, min(bounds.cutoff, logged_bound.cutoff)) END
+    ELSE max(last_create - 1, min(bounds.cutoff, max(logged_bound.cutoff, coalesce(last_delete, 0)))) END
 FROM transactions t JOIN bounds ON first_id = t.id
-LEFT JOIN creations ON entity_id = t.id CROSS JOIN logged_bound;--> statement-breakpoint
+LEFT JOIN recorded ON entity_id = t.id CROSS JOIN logged_bound;--> statement-breakpoint
 DROP TABLE `transactions`;--> statement-breakpoint
 ALTER TABLE `__new_transactions` RENAME TO `transactions`;--> statement-breakpoint
 UPDATE sqlite_sequence SET seq = min(9007199254740991, max(

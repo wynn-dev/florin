@@ -876,6 +876,26 @@
     },
     {
       "table": "transactions",
+      "name": "pending_bank_date",
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "transactions",
+      "name": "pending_bank_amount",
+      "type": "integer",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "transactions",
       "name": "account_id",
       "type": "integer",
       "notNull": true,

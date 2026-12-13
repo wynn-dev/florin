@@ -112,6 +112,8 @@ export const transactions = sqliteTable(
     statusBeforeMatch: text("status_before_match", {
       enum: ["pending", "cleared"],
     }),
+    pendingBankDate: text("pending_bank_date"),
+    pendingBankAmount: integer("pending_bank_amount"),
     accountId: integer("account_id")
       .notNull()
       .references(() => accounts.id, { onDelete: "cascade" }),

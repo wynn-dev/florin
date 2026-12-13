@@ -77,9 +77,31 @@ test.each([
   expect(data.getAccount(1).balance).toBe(extra ? -400 : -100)
 })
 
-test("an unlogged lower leg can still release and replace a higher transaction", () => {
+test("deleting another logged transaction cannot erase a bank hold's creator", () => {
   const old = legacyLedger()
   old.exec(`
+    INSERT INTO accounts (name, type, currency, on_budget) VALUES ('Current', 'checking', 'EUR', 1);
+    INSERT INTO transactions (account_id, date, amount, imported_id, status) VALUES
+      (1, '${date}', -100, NULL, 'cleared'), (1, '${date}', -5000, 'pend:hold', 'pending');
+    INSERT INTO changes (batch, actor, action, entity, entity_id, summary) VALUES
+      (1, 'person', 'create', 'account', 1, 'Current'),
+      (2, 'person', 'create', 'transaction', 1, 'Purchase'),
+      (3, '${actor}', 'create', 'transaction', 2, 'Hold'),
+      (4, 'person', 'create', 'transaction', 3, 'Other purchase'),
+      (5, 'person', 'delete', 'transaction', 3, 'Deleted other purchase'),
+      (6, 'person', 'update', 'transaction', 1, 'Memo');
+  `)
+  old.close()
+  expect(data.getActivityEntry(3).transactions).toBe(1)
+  expect(applyRows(actor, 1, [], null).removed).toBe(1)
+  expect(data.getAccount(1).balance).toBe(-100)
+})
+
+test.each(["release", "delete"])(
+  "a lower leg can replace a higher transaction after %s",
+  (action) => {
+    const old = legacyLedger()
+    old.exec(`
     INSERT INTO accounts (name, type, currency, on_budget) VALUES
       ('Current', 'checking', 'EUR', 1), ('Other', 'checking', 'EUR', 1);
     INSERT INTO transactions (account_id, date, amount, transfer_id) VALUES
@@ -87,14 +109,17 @@ test("an unlogged lower leg can still release and replace a higher transaction",
     INSERT INTO changes (batch, actor, action, entity, entity_id, summary) VALUES
       (1, 'person', 'create', 'account', 1, 'Opening balance'),
       (2, 'person', 'create', 'transaction', 2, 'Old deposit'),
-      (3, 'person', 'update', 'transaction', 1, 'Removed counterpart'),
+      (3, 'person', '${action === "release" ? "update" : "delete"}', 'transaction', ${action === "release" ? 1 : 2}, 'Removed counterpart'),
       (4, 'person', 'update', 'transaction', 1, 'New mirror');
   `)
-  old.close()
-  expect(data.getActivityEntry(2).transactions).toBe(0)
-  for (const id of [1, 2])
-    expect(data.transactionHistory(id).map((line) => line.id)).toEqual([3, 4])
-})
+    old.close()
+    expect(data.getActivityEntry(2).transactions).toBe(0)
+    for (const id of [1, 2])
+      expect(data.transactionHistory(id).map((line) => line.id)).toEqual(
+        action === "release" ? [3, 4] : [4]
+      )
+  }
+)
 
 test("MCP activity only exposes live transaction IDs after legacy reuse", () => {
   const old = legacyLedger()
