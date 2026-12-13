@@ -267,6 +267,59 @@ test.each(["transfer", "later purchase", "move back"])(
   }
 )
 
+test.each([1, 2])(
+  "editing two transfers starting with ID %i cannot move the other's opening balance",
+  (first) => {
+    const old = legacyLedger()
+    old.exec(`
+      INSERT INTO accounts (name, type, currency, on_budget) VALUES
+        ('Current', 'checking', 'EUR', 1), ('Savings', 'checking', 'EUR', 1);
+      INSERT INTO transactions (account_id, date, amount, imported_id, status, transfer_id) VALUES
+        (1, '${date}', -100, 'er:other', 'cleared', ${first === 1 ? 3 : 4}),
+        (1, '${date}', -5000, 'pend:hold', 'pending', ${first === 2 ? 3 : 4}),
+        (2, '${date}', ${first === 1 ? 100 : 5000}, NULL, '${first === 1 ? "cleared" : "pending"}', ${first}),
+        (2, '${date}', ${first === 2 ? 100 : 5000}, NULL, '${first === 2 ? "cleared" : "pending"}', ${3 - first});
+      INSERT INTO changes (actor, action, entity, entity_id, summary, detail) VALUES
+        ('person', 'create', 'account', 1, 'Current', NULL),
+        ('person', 'create', 'transaction', 1, 'Purchase', 'Added'),
+        ('${actor}', 'create', 'transaction', 2, 'Hold', 'Added'),
+        ('${actor}', 'create', 'transaction', 3, 'Other hold', 'Added'),
+        ('${actor}', 'delete', 'transaction', NULL, 'Removed one hold', NULL),
+        ('person', 'create', 'account', 2, 'Savings', NULL),
+        ('person', 'update', 'transaction', ${first}, 'Transfer', 'Made a transfer to Savings'),
+        ('person', 'update', 'transaction', ${3 - first}, 'Transfer', 'Made a transfer to Savings'),
+        ('${actor}', 'update', 'transaction', NULL, 'Matched', NULL);
+    `)
+    old.close()
+    expect(applyRows(actor, 1, [], null).removed).toBe(1)
+    expect(data.getAccount(1).balance).toBe(-100)
+    expect(data.getAccount(2).balance).toBe(100)
+  }
+)
+
+test("an actual counterpart edit can move a reused opening balance before a bank match", () => {
+  const old = legacyLedger()
+  old.exec(`
+    INSERT INTO accounts (name, type, currency, on_budget) VALUES
+      ('Current', 'checking', 'EUR', 1), ('Savings', 'checking', 'EUR', 1), ('Other', 'checking', 'EUR', 1);
+    INSERT INTO transactions (account_id, date, amount, imported_id, status, transfer_id) VALUES
+      (1, '${date}', -5000, 'er:new', 'pending', 2), (3, '${date}', 5000, NULL, 'cleared', 1);
+    INSERT INTO changes (actor, action, entity, entity_id, summary, detail) VALUES
+      ('person', 'create', 'account', 1, 'Current', NULL),
+      ('${actor}', 'create', 'transaction', 1, 'Old hold', 'Added'),
+      ('${actor}', 'delete', 'transaction', NULL, 'Removed one hold', NULL),
+      ('person', 'create', 'account', 2, 'Savings', NULL),
+      ('person', 'create', 'account', 3, 'Other', NULL),
+      ('person', 'update', 'transaction', 1, 'Transfer', 'Made a transfer to Other'),
+      ('person', 'update', 'transaction', 2, 'Redirect', 'Made a transfer to Current'),
+      ('${actor}', 'update', 'transaction', NULL, 'Matched', NULL);
+  `)
+  old.close()
+  expect(applyRows(actor, 1, [], null).removed).toBe(0)
+  expect(data.getTransaction(1)).toMatchObject({ amount: -5000, transferId: 2 })
+  expect(data.getAccount(3).balance).toBe(5000)
+})
+
 test("a reused, matched mirror stays protected even after unlink", () => {
   const old = legacyLedger()
   old.exec(`

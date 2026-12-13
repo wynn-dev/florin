@@ -392,6 +392,57 @@ test.each([
   }
 )
 
+test.each(["rent", "bills"])(
+  "a named booking keeps its %s leg ahead of an unnamed replacement hold",
+  (first) => {
+    const accountId = account(`Checking first ${first}`)
+    const transferAccountId = account(`Savings first ${first}`)
+    const keys = first === "rent" ? ["rent", "bills"] : ["bills", "rent"]
+    const mirrors = keys.map(
+      (notes) =>
+        data.createTransaction("mcp:Test", {
+          accountId,
+          transferAccountId,
+          date,
+          amount: -10000,
+          notes,
+          status: notes === "rent" ? "pending" : "cleared",
+        }).transferId!
+    )
+    const initial = keys.map((notes) => ({
+      date,
+      amount: 10000,
+      payee: "Checking",
+      notes,
+      importedId: `er:${notes}`,
+      status: "pending" as const,
+      cancelled: false,
+    }))
+    const sync = (rows: Parameters<typeof applyRows>[2]) =>
+      applyRows(bank, transferAccountId, rows, null)
+    expect(sync(initial).matched).toBe(2)
+    const paid = {
+      ...initial[0],
+      notes: "rent",
+      importedId: "er:paid",
+      status: "cleared" as const,
+    }
+    const hold = { ...initial[0], notes: "", importedId: "er:new" }
+    const next = first === "rent" ? [paid, hold] : [hold, paid]
+    expect(sync(next).added).toBe(0)
+    expect(sync(next.reverse()).updated).toBe(0)
+    closeDatabase()
+    sync([paid])
+    expect(data.getAccount(transferAccountId).clearedBalance).toBe(20000)
+    for (const [index, notes] of keys.entries())
+      expect(data.getTransaction(mirrors[index])).toMatchObject({
+        notes,
+        importedId: notes === "rent" ? "er:paid" : null,
+        status: "cleared",
+      })
+  }
+)
+
 test("delete refuses the whole selection if Undo cannot recreate an old imbalance", () => {
   const accountId = account("Legacy transfer")
   const transferAccountId = account("Legacy mirror")

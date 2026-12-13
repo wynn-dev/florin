@@ -65,9 +65,7 @@ WITH recorded AS MATERIALIZED (
 ), leg_edits AS MATERIALIZED (
   SELECT entity_id AS leg,
     max(id) FILTER (WHERE action = 'delete' OR detail IS NULL OR lower(detail) LIKE '%no longer a transfer%') AS released,
-    max(id) FILTER (WHERE detail IS NULL OR lower(detail) LIKE '%moved to %'
-      OR ((related_id IS NOT NULL OR lower(detail) LIKE '%made a transfer to %')
-        AND id < (SELECT max(id) FROM allocations WHERE entity = 'transaction' AND action = 'update' AND can_insert))) AS possible_move
+    max(id) FILTER (WHERE detail IS NULL OR lower(detail) LIKE '%moved to %') AS direct_move
   FROM changes WHERE entity = 'transaction' AND entity_id IS NOT NULL AND action IN ('update', 'delete')
   GROUP BY entity_id
 ), silent_sources AS MATERIALIZED (
@@ -109,7 +107,16 @@ SELECT t.id, `account_id`, `date`, `amount`, `payee_id`, `category_id`, `notes`,
       WHEN EXISTS (
         SELECT 1 FROM silent_sources s WHERE s.id > last_create AND t.id >= s.minimum_id
           AND (NOT bank_created OR s.prior_drop > last_create)
-          AND ((s.entity = 'account' AND (s.entity_id = t.account_id OR current.possible_move > s.id))
+          AND ((s.entity = 'account' AND (s.entity_id = t.account_id OR current.direct_move > s.id OR EXISTS (
+            SELECT 1 FROM changes link JOIN events redirect ON redirect.id > link.id
+              AND redirect.entity = 'transaction' AND redirect.action = 'update' AND redirect.can_insert
+              AND (redirect.entity_id = link.related_id OR (link.related_id IS NULL AND redirect.entity_id > t.id))
+            LEFT JOIN leg_edits other ON other.leg = redirect.entity_id
+            WHERE link.entity = 'transaction' AND link.entity_id = t.id AND link.id > s.id AND link.action = 'update'
+              AND (link.related_id IS NOT NULL OR lower(link.detail) LIKE '%made a transfer to %')
+              AND (t.transfer_id = redirect.entity_id OR redirect.later_drop IS NOT NULL
+                OR current.released > redirect.id OR other.released > redirect.id)
+          )))
           OR (s.entity = 'transaction' AND s.entity_id < t.id AND (s.action = 'update' OR s.entity_id = t.id - 1)
             AND (t.transfer_id = s.entity_id OR s.later_drop IS NOT NULL OR s.released > s.id OR current.released > s.id)))
       ) THEN 'unknown' ELSE 'bank' END
