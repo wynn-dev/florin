@@ -201,6 +201,7 @@ test.each([
   "book again",
   "nearby date",
   "next day",
+  "payee case",
   "shift again and cancel",
   "cancel",
   "cancel alongside another booking",
@@ -247,6 +248,7 @@ test.each([
   sync([revised])
   closeDatabase()
   const replacement = { ...revised, entry_reference: "next" }
+  if (outcome === "payee case") replacement.debtor = { name: "CHECKING" }
   if (outcome === "nearby date") replacement.transaction_date = "2026-12-03"
   if (forward) replacement.transaction_date = "2026-12-06"
   if (outcome === "independent" || outcome === "concurrent") {
@@ -310,8 +312,9 @@ test.each([
     const booked = {
       ...replacement,
       status: "BOOK" as const,
-      entry_reference:
-        outcome === "book" || outcome === "next day" ? "next" : "final",
+      entry_reference: ["book", "next day", "payee case"].includes(outcome)
+        ? "next"
+        : "final",
     }
     expect(sync([booked]).updated).toBe(1)
     expect(sync([booked]).updated).toBe(0)
@@ -412,11 +415,24 @@ test.each([
   }
 )
 
-test.each(["rent", "bills"])(
-  "a named booking keeps its %s leg ahead of an unnamed replacement hold",
-  (first) => {
-    const accountId = account(`Checking first ${first}`)
-    const transferAccountId = account(`Savings first ${first}`)
+test.each(
+  ["rent", "bills"].flatMap((first) =>
+    [true, false].flatMap((namedFirst) =>
+      [
+        "first match",
+        "exact booking",
+        "nearby booking",
+        "nearby pending",
+        "mixed dates",
+      ].map((scenario) => ({ first, namedFirst, scenario }))
+    )
+  )
+)(
+  "a named transfer keeps its leg: $scenario, first $first, named first $namedFirst",
+  ({ first, namedFirst, scenario }) => {
+    const label = `${first} ${namedFirst} ${scenario}`
+    const accountId = account(`Checking ${label}`)
+    const transferAccountId = account(`Savings ${label}`)
     const keys = first === "rent" ? ["rent", "bills"] : ["bills", "rent"]
     const mirrors = keys.map(
       (notes) =>
@@ -440,17 +456,35 @@ test.each(["rent", "bills"])(
     }))
     const sync = (rows: Parameters<typeof applyRows>[2]) =>
       applyRows(bank, transferAccountId, rows, null)
-    expect(sync(initial).matched).toBe(2)
+    const exact = scenario === "exact booking" || scenario === "first match"
+    const revised = exact ? date : "2026-12-05"
+    if (scenario !== "first match") {
+      expect(sync(initial).matched).toBe(2)
+      sync(initial.map((row) => ({ ...row, date: revised })))
+    }
+    const nextDate = exact ? date : "2026-12-06"
     const paid = {
       ...initial[0],
+      date: nextDate,
       notes: "rent",
       importedId: "er:paid",
       status: "cleared" as const,
     }
-    const hold = { ...initial[0], notes: "", importedId: "er:new" }
-    const next = first === "rent" ? [paid, hold] : [hold, paid]
+    const named = scenario.endsWith("booking")
+      ? paid
+      : { ...paid, status: "pending" as const }
+    const hold = {
+      ...initial[0],
+      date: scenario === "mixed dates" ? revised : nextDate,
+      notes: "",
+      importedId: "er:new",
+    }
+    const next = namedFirst ? [named, hold] : [hold, named]
     expect(sync(next).added).toBe(0)
     expect(sync(next.reverse()).updated).toBe(0)
+    expect(data.getTransaction(mirrors[keys.indexOf("rent")]).importedId).toBe(
+      "er:paid"
+    )
     closeDatabase()
     sync([paid])
     expect(data.getAccount(transferAccountId).clearedBalance).toBe(20000)
@@ -460,6 +494,64 @@ test.each(["rent", "bills"])(
         importedId: notes === "rent" ? "er:paid" : null,
         status: "cleared",
       })
+  }
+)
+
+test.each(["forward", "reversed", "one exact"])(
+  "overlapping replacement windows consume each hold once: %s",
+  (order) => {
+    const accountId = account(`Sender ${order}`)
+    const transferAccountId = account(`Receiver ${order}`)
+    const dates = ["2026-12-05", "2026-12-08"]
+    const ids = dates.map(
+      (day, index) =>
+        data.createTransaction("person", {
+          accountId,
+          transferAccountId,
+          date: day,
+          amount: -10000,
+          status: index === 0 ? "pending" : "cleared",
+        }).transferId!
+    )
+    const holds = dates.map((day) => ({
+      date: day,
+      amount: 10000,
+      importedId: `er:${day}`,
+      payee: "Checking",
+      status: "pending" as const,
+      cancelled: false,
+    }))
+    const sync = (rows: Parameters<typeof applyRows>[2]) =>
+      applyRows(bank, transferAccountId, rows, null)
+    expect(sync(holds).matched).toBe(2)
+    if (order === "one exact") {
+      const replacement = { ...holds[1], importedId: "er:last" }
+      expect(sync([replacement]).added).toBe(0)
+      sync([{ ...replacement, status: "cleared" }])
+      expect(data.getTransaction(ids[0])).toMatchObject({
+        status: "pending",
+        importedId: null,
+      })
+      expect(data.getTransaction(ids[1]).importedId).toBe("er:last")
+      expect(data.getAccount(transferAccountId).clearedBalance).toBe(10000)
+      return
+    }
+    const next = ["2026-12-06", "2026-12-02"].map((day) => ({
+      ...holds[0],
+      date: day,
+      importedId: `er:${day}`,
+    }))
+    expect(sync(order === "reversed" ? [...next].reverse() : next).added).toBe(
+      0
+    )
+    expect(sync(next.map((row) => ({ ...row, status: "cleared" }))).added).toBe(
+      0
+    )
+    expect(ids.map((id) => data.getTransaction(id).date)).toEqual([
+      "2026-12-02",
+      "2026-12-06",
+    ])
+    expect(data.getAccount(transferAccountId).clearedBalance).toBe(20000)
   }
 )
 

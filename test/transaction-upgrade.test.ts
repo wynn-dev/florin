@@ -297,6 +297,52 @@ test.each([1, 2])(
   }
 )
 
+test.each(["redirect", "unlink", "relink"])(
+  "interleaved transfer edits do not replace a bank hold: %s",
+  (operation) => {
+    const old = legacyLedger()
+    const linked = operation !== "unlink"
+    old.exec(`
+      INSERT INTO accounts (name, type, currency, on_budget) VALUES
+        ('Current', 'checking', 'EUR', 1), ('Savings', 'checking', 'EUR', 1), ('Third', 'checking', 'EUR', 1);
+      INSERT INTO transactions (account_id, date, amount, imported_id, status, transfer_id) VALUES
+        (1, '${date}', -100, 'er:other', 'cleared', 3), (1, '${date}', -5000, 'pend:hold', 'pending', ${linked ? 4 : "NULL"}),
+        (2, '${date}', 100, NULL, 'cleared', 1);
+      INSERT INTO changes (actor, action, entity, entity_id, summary, detail) VALUES
+        ('person', 'create', 'account', 1, 'Current', NULL),
+        ('person', 'create', 'transaction', 1, 'Purchase', 'Added'),
+        ('${actor}', 'create', 'transaction', 2, 'Hold', 'Added'),
+        ('${actor}', 'create', 'transaction', 3, 'Other hold', 'Added'),
+        ('${actor}', 'delete', 'transaction', NULL, 'Removed one hold', NULL),
+        ('person', 'create', 'account', 2, 'Added checking account Savings', NULL),
+        ('person', 'create', 'account', 3, 'Added checking account Third', NULL),
+        ('person', 'update', 'transaction', 1, 'Transfer', 'Made a transfer to Savings'),
+        ('person', 'update', 'transaction', 2, 'Transfer', 'Made a transfer to Savings');
+    `)
+    if (linked)
+      old.exec(
+        `INSERT INTO transactions (account_id, date, amount, status, transfer_id) VALUES (2, '${date}', 5000, 'pending', 2)`
+      )
+    if (operation === "redirect")
+      old.exec(`INSERT INTO changes (actor, action, entity, entity_id, summary, detail) VALUES
+      ('person', 'update', 'transaction', 4, 'Redirect', 'Made a transfer to Third'),
+      ('person', 'update', 'transaction', 4, 'Redirect', 'Made a transfer to Current')`)
+    else
+      old.exec(`INSERT INTO changes (actor, action, entity, entity_id, summary, detail) VALUES
+      ('person', 'update', 'transaction', 2, 'Unlink', 'No longer a transfer')`)
+    if (operation === "relink")
+      old.exec(`INSERT INTO changes (actor, action, entity, entity_id, summary, detail) VALUES
+      ('person', 'update', 'transaction', 2, 'Transfer', 'Made a transfer to Savings')`)
+    old.exec(
+      `INSERT INTO changes (actor, action, entity, summary) VALUES ('${actor}', 'update', 'transaction', 'Matched')`
+    )
+    old.close()
+    expect(applyRows(actor, 1, [], null).removed).toBe(1)
+    expect(data.getAccount(1).balance).toBe(-100)
+    expect(data.getAccount(2).balance).toBe(100)
+  }
+)
+
 test("an actual counterpart edit can move a reused opening balance before a bank match", () => {
   const old = legacyLedger()
   old.exec(`
@@ -308,8 +354,8 @@ test("an actual counterpart edit can move a reused opening balance before a bank
       ('person', 'create', 'account', 1, 'Current', NULL),
       ('${actor}', 'create', 'transaction', 1, 'Old hold', 'Added'),
       ('${actor}', 'delete', 'transaction', NULL, 'Removed one hold', NULL),
-      ('person', 'create', 'account', 2, 'Savings', NULL),
-      ('person', 'create', 'account', 3, 'Other', NULL),
+      ('person', 'create', 'account', 2, 'Added checking account Savings with −€50.00', NULL),
+      ('person', 'create', 'account', 3, 'Added checking account Other', NULL),
       ('person', 'update', 'transaction', 1, 'Transfer', 'Made a transfer to Other'),
       ('person', 'update', 'transaction', 2, 'Redirect', 'Made a transfer to Current'),
       ('${actor}', 'update', 'transaction', NULL, 'Matched', NULL);

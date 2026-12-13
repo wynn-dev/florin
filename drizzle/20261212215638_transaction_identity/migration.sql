@@ -38,6 +38,8 @@ WITH recorded AS MATERIALIZED (
     AND (actor = 'bank-sync' OR actor GLOB 'bank-sync:*')
 ), operations AS (
   SELECT id, action, entity, entity_id, detail,
+    entity = 'account' AND actor <> 'ibkr' AND summary GLOB 'Added * account *'
+      AND instr(summary, ' with ') = 0 AS no_opening,
     CASE WHEN entity = 'transaction' AND action = 'create' THEN entity_id - 1
          WHEN entity = 'account' AND actor = 'ibkr' THEN 0 END AS prior_max,
     CASE WHEN entity = 'account' AND (action = 'create' OR (action = 'update' AND actor = 'ibkr')) THEN 0
@@ -46,7 +48,7 @@ WITH recorded AS MATERIALIZED (
   WHERE entity IN ('account', 'transaction') AND related_id IS NULL
 ), allocations AS (
   SELECT *, count(prior_max) OVER (ORDER BY id) AS epoch,
-    action = 'create' OR (action = 'update' AND source IS NOT NULL
+    (action = 'create' AND NOT no_opening) OR (action = 'update' AND source IS NOT NULL
       AND (entity = 'account' OR detail IS NULL OR lower(detail) LIKE '%made a transfer to %')) AS can_insert
   FROM operations
 ), events AS (
@@ -64,12 +66,14 @@ WITH recorded AS MATERIALIZED (
   WINDOW later AS (ORDER BY id ROWS BETWEEN 1 FOLLOWING AND UNBOUNDED FOLLOWING)
 ), leg_edits AS MATERIALIZED (
   SELECT entity_id AS leg,
-    max(id) FILTER (WHERE action = 'delete' OR detail IS NULL OR lower(detail) LIKE '%no longer a transfer%') AS released,
-    max(id) FILTER (WHERE detail IS NULL OR lower(detail) LIKE '%moved to %') AS direct_move
-  FROM changes WHERE entity = 'transaction' AND entity_id IS NOT NULL AND action IN ('update', 'delete')
+    max(id) FILTER (WHERE action = 'delete' OR (action = 'update' AND (detail IS NULL OR lower(detail) LIKE '%no longer a transfer%'))) AS released,
+    max(id) FILTER (WHERE action = 'update' AND (detail IS NULL OR lower(detail) LIKE '%moved to %')) AS direct_move,
+    max(id) FILTER (WHERE action = 'create' OR related_id IS NOT NULL OR detail IS NULL
+      OR lower(detail) LIKE '%made a transfer to %') AS paired
+  FROM changes WHERE entity = 'transaction' AND entity_id IS NOT NULL AND action IN ('create', 'update', 'delete')
   GROUP BY entity_id
 ), silent_sources AS MATERIALIZED (
-  SELECT id, entity, entity_id, prior_drop, later_drop, action, released,
+  SELECT id, entity, entity_id, prior_drop, later_drop, action, released, paired,
     CASE WHEN entity = 'account' AND prior_max = 0 THEN 0 ELSE
       coalesce((SELECT prior_max FROM operations WHERE id = events.next_checkpoint),
         (SELECT max(id) FROM transactions)) - later_inserts END AS minimum_id
@@ -105,7 +109,10 @@ SELECT t.id, `account_id`, `date`, `amount`, `payee_id`, `category_id`, `notes`,
       WHEN NOT EXISTS (SELECT 1 FROM changes WHERE id = last_create
         AND (actor = 'bank-sync' OR actor GLOB 'bank-sync:*')) THEN 'manual'
       WHEN EXISTS (
-        SELECT 1 FROM silent_sources s WHERE s.id > last_create AND t.id >= s.minimum_id
+        SELECT 1 FROM silent_sources s
+        LEFT JOIN transactions original ON original.id = s.entity_id
+        LEFT JOIN leg_edits partner ON partner.leg = original.transfer_id
+        WHERE s.id > last_create AND t.id >= s.minimum_id
           AND (NOT bank_created OR s.prior_drop > last_create)
           AND ((s.entity = 'account' AND (s.entity_id = t.account_id OR current.direct_move > s.id OR EXISTS (
             SELECT 1 FROM changes link JOIN events redirect ON redirect.id > link.id
@@ -118,6 +125,7 @@ SELECT t.id, `account_id`, `date`, `amount`, `payee_id`, `category_id`, `notes`,
                 OR current.released > redirect.id OR other.released > redirect.id)
           )))
           OR (s.entity = 'transaction' AND s.entity_id < t.id AND (s.action = 'update' OR s.entity_id = t.id - 1)
+            AND (original.transfer_id IS NULL OR original.transfer_id = t.id OR s.paired > s.id OR partner.paired > s.id)
             AND (t.transfer_id = s.entity_id OR s.later_drop IS NOT NULL OR s.released > s.id OR current.released > s.id)))
       ) THEN 'unknown' ELSE 'bank' END
   END,

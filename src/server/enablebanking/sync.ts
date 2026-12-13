@@ -265,6 +265,62 @@ const BANK_ID = /^(er|h|pend|eb):/
 
 const pendingDate = sql<string>`coalesce(${transactions.pendingBankDate}, ${transactions.date})`
 
+type LedgerRow = typeof transactions.$inferSelect
+type Choices = { row: LedgerRow; bankDate: string; candidates: Row[] }
+
+function assignRows(entries: Choices[]) {
+  const matches = new Map<Row, LedgerRow>()
+  const remaining = new Set(entries.map(({ row }) => row.id))
+  for (const preferNotes of [true, false]) {
+    const choices = new Map<number, Choices>()
+    for (const { row, bankDate, candidates } of entries) {
+      if (!remaining.has(row.id)) continue
+      const available = candidates.filter(
+        (candidate) =>
+          !matches.has(candidate) &&
+          (!preferNotes || (row.notes !== "" && row.notes === candidate.notes))
+      )
+      if (available.length)
+        choices.set(row.id, { row, bankDate, candidates: available })
+    }
+    for (const [candidate, id] of assignAvailable(choices)) {
+      matches.set(candidate, choices.get(id)!.row)
+      remaining.delete(id)
+    }
+  }
+  return matches
+}
+
+function assignAvailable(choices: Map<number, Choices>) {
+  const owners = new Map<Row, number>()
+  const unmatched = new Set(choices.keys())
+  const pairs = [...choices].flatMap(([id, { bankDate, candidates }]) =>
+    candidates.map((candidate) => ({
+      id,
+      candidate,
+      distance: daysApart(bankDate, candidate.date),
+    }))
+  )
+  pairs.sort((left, right) => left.distance - right.distance)
+  for (const { id, candidate } of pairs) {
+    if (owners.has(candidate) || !unmatched.delete(id)) continue
+    owners.set(candidate, id)
+  }
+  function assign(id: number, visited: Set<number>): boolean {
+    if (visited.has(id)) return false
+    visited.add(id)
+    const { candidates } = choices.get(id)!
+    const match =
+      candidates.find((candidate) => !owners.has(candidate)) ??
+      candidates.find((candidate) => assign(owners.get(candidate)!, visited))
+    if (!match) return false
+    owners.set(match, id)
+    return true
+  }
+  for (const id of unmatched) assign(id, new Set())
+  return owners
+}
+
 function pendingBankRows(accountId: number) {
   return and(
     eq(transactions.accountId, accountId),
@@ -433,78 +489,69 @@ export function applyRows(
         ({ row, bankDate }) =>
           !settled.has(row.id) && (!from || bankDate >= from)
       )
-    function booking(
+    function candidatesFor(
       { row, bankDate }: (typeof pending)[number],
-      candidates: Row[]
+      candidates: Row[],
+      transfer: boolean
     ) {
       const bankAmount = row.pendingBankAmount ?? row.amount
       const payee = row.importedPayee?.toLowerCase() ?? ""
       return candidates
-        .filter(
-          (r) =>
-            r.status === "cleared" &&
-            Math.sign(r.amount) === Math.sign(bankAmount) &&
-            daysApart(r.date, bankDate) <= 7 &&
-            ((payee !== "" && r.payee.toLowerCase() === payee) ||
-              Math.abs(r.amount - bankAmount) <= Math.abs(bankAmount) * 0.2)
+        .filter((r) =>
+          r.status === "pending"
+            ? transfer &&
+              r.amount === bankAmount &&
+              r.payee.toLowerCase() === payee &&
+              daysApart(r.date, bankDate) <= 3
+            : Math.sign(r.amount) === Math.sign(bankAmount) &&
+              daysApart(r.date, bankDate) <= 7 &&
+              ((payee !== "" && r.payee.toLowerCase() === payee) ||
+                Math.abs(r.amount - bankAmount) <= Math.abs(bankAmount) * 0.2)
         )
         .sort(
           (a, b) =>
             daysApart(a.date, bankDate) - daysApart(b.date, bankDate) ||
+            Number(b.status === "pending") - Number(a.status === "pending") ||
             Number(b.notes === row.notes) - Number(a.notes === row.notes) ||
             a.importedId.localeCompare(b.importedId)
-        )[0]
-    }
-    const replacements = new Map<number, Row>()
-    const available = [...fresh].sort((left, right) =>
-      left.importedId.localeCompare(right.importedId)
-    )
-    for (const preferNotes of [true, false]) {
-      for (const { row, bankDate } of pending) {
-        if (!available.length) break
-        if (
-          (!row.pendingBankDate && !row.transferId) ||
-          cancelled.has(row.importedId!) ||
-          replacements.has(row.id)
         )
-          continue
-        const candidates = preferNotes
-          ? available.filter(
-              (candidate) => row.notes !== "" && row.notes === candidate.notes
-            )
-          : available
-        const replacement =
-          candidates.find(
-            (candidate) =>
-              candidate.status === "pending" &&
-              candidate.date === bankDate &&
-              candidate.amount === (row.pendingBankAmount ?? row.amount) &&
-              (candidate.payee || null) === row.importedPayee
-          ) ??
-          (preferNotes ? booking({ row, bankDate }, candidates) : undefined)
-        if (replacement) {
-          replacements.set(row.id, replacement)
-          available.splice(available.indexOf(replacement), 1)
-        }
-      }
     }
-    const reserved = new Set(replacements.values())
-    fresh = fresh.filter((row) => !reserved.has(row))
+    const assigned = assignRows(
+      pending
+        .filter(
+          ({ row }) =>
+            (row.pendingBankDate || row.transferId) &&
+            !cancelled.has(row.importedId!)
+        )
+        .map((entry) => ({
+          ...entry,
+          candidates: candidatesFor(entry, fresh, true),
+        }))
+    )
+    const replacements = new Map(
+      [...assigned].map(([candidate, row]) => [row.id, candidate])
+    )
+    fresh = fresh.filter((row) => !assigned.has(row))
     const claimed = new Set<number>()
-    const restored = new Map<number, typeof transactions.$inferSelect>()
     for (const { row: p, bankDate } of pending) {
       const wasCancelled = cancelled.has(p.importedId!)
       const candidates = wasCancelled ? [] : fresh
       const replacement = replacements.get(p.id)
       if (replacement?.status === "pending") {
         tx.update(transactions)
-          .set({ importedId: replacement.importedId })
+          .set({
+            importedId: replacement.importedId,
+            importedPayee: replacement.payee || null,
+            pendingBankDate: replacement.date,
+            pendingBankAmount: replacement.amount,
+          })
           .where(eq(transactions.id, p.id))
           .run()
         updated++
         continue
       }
-      const booked = replacement ?? booking({ row: p, bankDate }, candidates)
+      const booked =
+        replacement ?? candidatesFor({ row: p, bankDate }, candidates, false)[0]
       if (booked) {
         fresh = fresh.filter((r) => r !== booked)
         mirrorBooking(p, booked.amount)
@@ -529,14 +576,7 @@ export function applyRows(
       const origin = holdOrigin(tx, p)
       if (origin === "unknown") continue
       if (origin === "manual") {
-        if (wasCancelled) claimed.add(p.id)
-        else if (p.pendingBankDate)
-          restored.set(p.id, {
-            ...p,
-            date: bankDate,
-            amount: p.pendingBankAmount ?? p.amount,
-            status: p.statusBeforeMatch ?? "cleared",
-          })
+        if (wasCancelled || p.pendingBankDate || p.transferId) claimed.add(p.id)
         tx.update(transactions)
           .set({
             legacyHoldOrigin: null,
@@ -571,30 +611,29 @@ export function applyRows(
             sql`${transactions.date} between ${addDays(dates[0], -3)} and ${addDays(dates.at(-1)!, 3)}`
           )
         )
+        .orderBy(transactions.id)
         .all()
         .filter(
           (t) =>
-            !restored.has(t.id) &&
-            (!t.importedId || !BANK_ID.test(t.importedId))
+            !claimed.has(t.id) && (!t.importedId || !BANK_ID.test(t.importedId))
         )
-        .concat([...restored.values()])
+      const byReference = [...fresh].sort((a, b) =>
+        a.importedId.localeCompare(b.importedId)
+      )
+      const matches = assignRows(
+        unlinked.map((row) => ({
+          row,
+          bankDate: row.date,
+          candidates: byReference.filter(
+            (candidate) =>
+              candidate.amount === row.amount &&
+              daysApart(candidate.date, row.date) <= 3
+          ),
+        }))
+      )
       fresh = fresh.filter((row) => {
-        const m = unlinked
-          .filter(
-            (t) =>
-              !claimed.has(t.id) &&
-              (!restored.has(t.id) ||
-                t.importedPayee === (row.payee || null)) &&
-              t.amount === row.amount &&
-              daysApart(t.date, row.date) <= 3
-          )
-          .sort(
-            (a, b) =>
-              daysApart(a.date, row.date) - daysApart(b.date, row.date) ||
-              Number(b.notes === row.notes) - Number(a.notes === row.notes)
-          )[0]
+        const m = matches.get(row)
         if (!m) return true
-        claimed.add(m.id)
         const provisional = m.transferId && row.status === "pending"
         tx.update(transactions)
           .set({
