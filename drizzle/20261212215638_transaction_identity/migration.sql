@@ -2,6 +2,7 @@ ALTER TABLE `transactions` ADD `history_after` integer DEFAULT 0 NOT NULL;--> st
 CREATE TABLE `__new_transactions` (
 	`id` integer PRIMARY KEY AUTOINCREMENT,
 	`history_after` integer DEFAULT 0 NOT NULL,
+	`legacy_hold_origin` text,
 	`status_before_match` text,
 	`pending_bank_date` text,
 	`pending_bank_amount` integer,
@@ -36,17 +37,33 @@ WITH recorded AS MATERIALIZED (
   WHERE entity = 'transaction' AND action = 'update' AND entity_id IS NULL
     AND (actor = 'bank-sync' OR actor GLOB 'bank-sync:*')
 ), operations AS (
-  SELECT id, action, entity, entity_id,
+  SELECT id, action, entity, entity_id, detail,
     CASE WHEN entity = 'account' AND (action = 'create' OR (action = 'update' AND actor = 'ibkr')) THEN 0
          WHEN entity = 'transaction' AND action IN ('create', 'update') THEN entity_id END AS source
   FROM changes
   WHERE entity IN ('account', 'transaction') AND related_id IS NULL
 ), events AS (
-  SELECT id, action, entity, entity_id,
+  SELECT id, action, entity, entity_id, detail, source, last_match,
+    max(id) FILTER (WHERE action = 'delete' AND (entity = 'account' OR entity_id IS NULL))
+      OVER (ORDER BY id ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING) AS prior_drop,
+    max(id) FILTER (WHERE action = 'delete' AND (entity = 'account' OR entity_id IS NULL))
+      OVER later AS later_drop,
     min(source) OVER later AS later_source,
     min(source) FILTER (WHERE id < last_match) OVER later AS matched_source
   FROM operations CROSS JOIN bank_matches
   WINDOW later AS (ORDER BY id ROWS BETWEEN 1 FOLLOWING AND UNBOUNDED FOLLOWING)
+), leg_edits AS MATERIALIZED (
+  SELECT entity_id AS leg,
+    max(id) FILTER (WHERE action = 'delete' OR detail IS NULL OR lower(detail) LIKE '%no longer a transfer%') AS released,
+    max(id) FILTER (WHERE related_id IS NOT NULL OR detail IS NULL OR lower(detail) LIKE '%moved to %'
+      OR lower(detail) LIKE '%made a transfer to %') AS moved_or_linked
+  FROM changes WHERE entity = 'transaction' AND entity_id IS NOT NULL AND action IN ('update', 'delete')
+  GROUP BY entity_id
+), silent_sources AS MATERIALIZED (
+  SELECT id, entity, entity_id, prior_drop, later_drop, action, released FROM events
+  LEFT JOIN leg_edits ON leg = entity_id AND entity = 'transaction'
+  WHERE id < last_match AND (action = 'create' OR (action = 'update' AND source IS NOT NULL
+    AND (entity = 'account' OR detail IS NULL OR lower(detail) LIKE '%made a transfer to %')))
 ), losses AS MATERIALIZED (
   SELECT id, later_source, matched_source, CASE WHEN action = 'delete' THEN 0 ELSE entity_id END AS survivor,
     CASE WHEN entity = 'transaction' THEN entity_id END AS source_id
@@ -67,8 +84,21 @@ WITH recorded AS MATERIALIZED (
   LEFT JOIN recorded ON recorded.entity_id = source_id AND first_create < losses.id
   WHERE first_create IS NULL
 )
-INSERT INTO `__new_transactions`(`id`, `account_id`, `date`, `amount`, `payee_id`, `category_id`, `notes`, `status`, `transfer_id`, `imported_id`, `imported_payee`, `booked_date`, `created_at`, `history_after`)
+INSERT INTO `__new_transactions`(`id`, `account_id`, `date`, `amount`, `payee_id`, `category_id`, `notes`, `status`, `transfer_id`, `imported_id`, `imported_payee`, `booked_date`, `created_at`, `legacy_hold_origin`, `history_after`)
 SELECT t.id, `account_id`, `date`, `amount`, `payee_id`, `category_id`, `notes`, `status`, `transfer_id`, `imported_id`, `imported_payee`, `booked_date`, `created_at`,
+  CASE WHEN t.status = 'pending' AND (t.imported_id GLOB 'pend:*' OR t.imported_id GLOB 'er:*') THEN
+    CASE WHEN last_create IS NULL OR last_delete > last_create OR EXISTS (
+        SELECT 1 FROM changes WHERE entity = 'account' AND entity_id = t.account_id
+          AND action = 'delete' AND id > last_create) THEN 'unknown'
+      WHEN NOT EXISTS (SELECT 1 FROM changes WHERE id = last_create
+        AND (actor = 'bank-sync' OR actor GLOB 'bank-sync:*')) THEN 'manual'
+      WHEN EXISTS (
+        SELECT 1 FROM silent_sources s WHERE s.id > last_create AND (NOT bank_created OR s.prior_drop > last_create)
+          AND ((s.entity = 'account' AND (s.entity_id = t.account_id OR current.moved_or_linked > s.id))
+          OR (s.entity = 'transaction' AND s.entity_id < t.id AND (s.action = 'update' OR s.entity_id = t.id - 1)
+            AND (t.transfer_id = s.entity_id OR s.later_drop IS NOT NULL OR s.released > s.id OR current.released > s.id)))
+      ) THEN 'unknown' ELSE 'bank' END
+  END,
   CASE WHEN last_create IS NULL THEN bounds.cutoff
     WHEN t.status = 'pending' AND (t.imported_id GLOB 'pend:*' OR t.imported_id GLOB 'er:*')
       AND last_create > max(bounds.pending_cutoff, coalesce(last_delete, 0))
@@ -78,7 +108,7 @@ SELECT t.id, `account_id`, `date`, `amount`, `payee_id`, `category_id`, `notes`,
       AND last_create > max(unattributed_delete, coalesce(last_delete, 0)) THEN last_create - 1
     ELSE max(last_create - 1, min(bounds.cutoff, max(logged_bound.cutoff, coalesce(last_delete, 0)))) END
 FROM transactions t JOIN bounds ON first_id = t.id
-LEFT JOIN recorded ON entity_id = t.id CROSS JOIN logged_bound;--> statement-breakpoint
+LEFT JOIN recorded ON entity_id = t.id LEFT JOIN leg_edits current ON current.leg = t.id CROSS JOIN logged_bound;--> statement-breakpoint
 DROP TABLE `transactions`;--> statement-breakpoint
 ALTER TABLE `__new_transactions` RENAME TO `transactions`;--> statement-breakpoint
 UPDATE sqlite_sequence SET seq = min(9007199254740991, max(

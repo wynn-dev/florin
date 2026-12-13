@@ -109,6 +109,9 @@ export const transactions = sqliteTable(
   {
     id: integer().primaryKey({ autoIncrement: true }),
     historyAfter: integer("history_after").notNull().default(0),
+    legacyHoldOrigin: text("legacy_hold_origin", {
+      enum: ["bank", "manual", "unknown"],
+    }),
     statusBeforeMatch: text("status_before_match", {
       enum: ["pending", "cleared"],
     }),

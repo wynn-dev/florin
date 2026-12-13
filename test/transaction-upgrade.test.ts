@@ -177,6 +177,75 @@ test.each(["rename", "opening", "broker", "mirror"])(
   }
 )
 
+test.each(["memo", "two edits", "unrelated opening", "other transfer"])(
+  "a later bank match after %s does not strand a different hold",
+  (activity) => {
+    const old = legacyLedger()
+    old.exec(`
+      INSERT INTO accounts (name, type, currency, on_budget) VALUES ('Current', 'checking', 'EUR', 1);
+      INSERT INTO transactions (account_id, date, amount, imported_id, status) VALUES
+        (1, '${date}', -100, 'er:other', 'cleared'), (1, '${date}', -5000, 'pend:hold', 'pending');
+      INSERT INTO changes (batch, actor, action, entity, entity_id, summary, detail) VALUES
+        (1, 'person', 'create', 'account', 1, 'Current', NULL),
+        (2, 'person', 'create', 'transaction', 1, 'Purchase', 'Added'),
+        (3, '${actor}', 'create', 'transaction', 2, 'Hold', 'Added'),
+        (3, '${actor}', 'create', 'transaction', 3, 'Other hold', 'Added'),
+        (5, '${actor}', 'delete', 'transaction', NULL, 'Removed one hold', NULL),
+        (6, 'person', 'update', 'transaction', 1, 'Edit', 'Memo edited');
+    `)
+    if (activity === "two edits")
+      old.exec(`INSERT INTO changes (actor, action, entity, entity_id, summary, detail)
+        VALUES ('person', 'update', 'transaction', 1, 'Edit', 'Memo cleared')`)
+    if (activity === "unrelated opening" || activity === "other transfer") {
+      old.exec(`
+        INSERT INTO accounts (name, type, currency, on_budget) VALUES ('Other', 'checking', 'EUR', 1);
+        INSERT INTO changes (actor, action, entity, entity_id, summary) VALUES ('person', 'create', 'account', 2, 'Other');
+        INSERT INTO transactions (account_id, date, amount) VALUES (2, '${date}', 100);
+      `)
+      if (activity === "other transfer")
+        old.exec(`
+          UPDATE transactions SET transfer_id = 4 - id WHERE id IN (1, 3);
+          INSERT INTO changes (actor, action, entity, entity_id, summary, detail)
+            VALUES ('person', 'update', 'transaction', 1, 'Edit', 'Made a transfer to Other');
+        `)
+    }
+    old.exec(
+      `INSERT INTO changes (actor, action, entity, summary) VALUES ('${actor}', 'update', 'transaction', 'Matched')`
+    )
+    old.close()
+    expect(data.getActivityEntry(3).transactions).toBe(0)
+    closeDatabase()
+    expect(applyRows(actor, 1, [], null).removed).toBe(1)
+    expect(data.getAccount(1).balance).toBe(-100)
+    expect(data.getTransaction(1).importedId).toBe("er:other")
+  }
+)
+
+test("a reused, matched mirror stays protected even after unlink", () => {
+  const old = legacyLedger()
+  old.exec(`
+    INSERT INTO accounts (name, type, currency, on_budget) VALUES
+      ('Current', 'checking', 'EUR', 1), ('Other', 'checking', 'EUR', 1);
+    INSERT INTO transactions (account_id, date, amount) VALUES (1, '${date}', 5000);
+    INSERT INTO transactions (account_id, date, amount, imported_id, status) VALUES
+      (2, '${date}', -5000, 'pend:old', 'pending');
+    DELETE FROM transactions WHERE id = 2;
+    INSERT INTO transactions (account_id, date, amount, imported_id, status) VALUES
+      (2, '${date}', -5000, 'pend:matched', 'pending');
+    INSERT INTO changes (batch, actor, action, entity, entity_id, summary, detail) VALUES
+      (1, 'person', 'create', 'transaction', 1, 'Added', 'Added'),
+      (2, '${actor}', 'create', 'transaction', 2, 'Old hold', 'Added'),
+      (3, '${actor}', 'delete', 'transaction', NULL, 'Removed', NULL),
+      (4, 'person', 'update', 'transaction', 1, 'Transfer', 'Made a transfer to Other'),
+      (5, '${actor}', 'update', 'transaction', NULL, 'Matched', NULL),
+      (6, 'person', 'update', 'transaction', 1, 'Unlink', 'No longer a transfer');
+  `)
+  old.close()
+  expect(data.getActivityEntry(2).transactions).toBe(0)
+  expect(applyRows(actor, 2, [], null).removed).toBe(0)
+  expect(data.getTransaction(2).amount).toBe(-5000)
+})
+
 test("a manual match after a reused bank ID is unmatched, not deleted", () => {
   const old = legacyLedger()
   old.exec(`

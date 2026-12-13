@@ -866,6 +866,16 @@
     },
     {
       "table": "transactions",
+      "name": "legacy_hold_origin",
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "transactions",
       "name": "status_before_match",
       "type": "text",
       "notNull": false,

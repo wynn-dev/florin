@@ -3,7 +3,7 @@ import { useTempHome } from "./setup"
 import { Route as transaction } from "@/routes/api/transactions/$id"
 import * as data from "@/server/data"
 import { closeDatabase, db, schema } from "@/server/db"
-import { applyRows } from "@/server/enablebanking/sync"
+import { applyRows, mapTransactions } from "@/server/enablebanking/sync"
 import { ledgerRequest } from "@/server/tern/ledger"
 
 useTempHome()
@@ -195,6 +195,117 @@ test.each(["date", "amount"])(
     expect(data.getAccount(transferAccountId).balance).toBe(booked.amount)
   }
 )
+
+test.each([
+  "book",
+  "book again",
+  "nearby date",
+  "cancel",
+  "cancel alongside another booking",
+  "drop",
+  "independent",
+  "concurrent",
+])("a revised pending transfer changes reference before %s", (outcome) => {
+  const accountId = account(`From ${outcome}`)
+  const transferAccountId = account(`To ${outcome}`)
+  const transfer = data.createTransaction("mcp:Test", {
+    accountId,
+    transferAccountId,
+    date,
+    amount: -10000,
+    status: outcome === "drop" ? "pending" : "cleared",
+  })
+  const mirror = data.getTransaction(transfer.transferId!)
+  const hold = {
+    transaction_date: date,
+    entry_reference: "hold",
+    status: "PDNG" as const,
+    transaction_amount: { amount: "100.00", currency: "EUR" },
+    credit_debit_indicator: "CRDT" as const,
+    debtor: { name: "Checking" },
+  }
+  const sync = (rows: Parameters<typeof mapTransactions>[0]) =>
+    applyRows(
+      bank,
+      transferAccountId,
+      mapTransactions(rows, "fixture", "EUR"),
+      null
+    )
+  expect(sync([hold]).matched).toBe(1)
+  const revised = {
+    ...hold,
+    transaction_date: outcome === "independent" ? date : "2026-12-05",
+    debtor: { name: outcome === "book again" ? "Revised" : "Checking" },
+  }
+  if (outcome === "cancel" || outcome === "drop")
+    revised.transaction_amount = { amount: "125.00", currency: "EUR" }
+  sync([revised])
+  closeDatabase()
+  const replacement = { ...revised, entry_reference: "next" }
+  if (outcome === "nearby date") replacement.transaction_date = "2026-12-03"
+  if (outcome === "independent" || outcome === "concurrent") {
+    const separate =
+      outcome === "independent"
+        ? [{ ...replacement, debtor: { name: "Unrelated" } }]
+        : [replacement, revised]
+    expect(sync(separate).added).toBe(1)
+    expect(sync(separate).added).toBe(0)
+    expect(data.getTransaction(mirror.id).importedId).toBe(
+      outcome === "independent" ? null : "er:hold"
+    )
+    expect(data.getAccount(transferAccountId).balance).toBe(20000)
+    return
+  }
+  expect(sync([replacement]).added).toBe(0)
+  expect(sync([replacement]).added).toBe(0)
+  expect(data.getTransaction(mirror.id)).toMatchObject({
+    importedId: "er:next",
+    date,
+    amount: 10000,
+    status: "pending",
+  })
+  closeDatabase()
+  if (outcome === "cancel alongside another booking") {
+    const rows = [
+      { ...replacement, status: "CNCL" as const },
+      {
+        ...replacement,
+        entry_reference: "other",
+        status: "BOOK" as const,
+        transaction_date: date,
+      },
+    ]
+    expect(sync(rows).added).toBe(1)
+    expect(sync(rows).added).toBe(0)
+    expect(data.getTransaction(mirror.id)).toEqual(mirror)
+    expect(data.getAccount(transferAccountId).balance).toBe(20000)
+    return
+  }
+  if (outcome === "drop" || outcome === "cancel") {
+    const rows =
+      outcome === "drop" ? [] : [{ ...replacement, status: "CNCL" as const }]
+    sync(rows)
+    sync(rows)
+    expect(data.getTransaction(mirror.id)).toEqual(mirror)
+  } else {
+    const booked = {
+      ...replacement,
+      status: "BOOK" as const,
+      entry_reference: outcome === "book" ? "next" : "final",
+    }
+    expect(sync([booked]).updated).toBe(1)
+    expect(sync([booked]).updated).toBe(0)
+    expect(data.getTransaction(mirror.id)).toMatchObject({
+      importedId: `er:${booked.entry_reference}`,
+      status: "cleared",
+      date: replacement.transaction_date,
+    })
+  }
+  expect(data.getAccount(transferAccountId)).toMatchObject({
+    balance: 10000,
+    clearedBalance: outcome === "drop" ? 0 : 10000,
+  })
+})
 
 test("delete refuses the whole selection if Undo cannot recreate an old imbalance", () => {
   const accountId = account("Legacy transfer")

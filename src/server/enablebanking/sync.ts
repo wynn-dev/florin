@@ -273,14 +273,21 @@ function pendingBankRows(accountId: number) {
   )
 }
 
-function creator(tx: Pick<ReturnType<typeof db>, "select">, id: number) {
-  return tx
+function holdOrigin(
+  tx: Pick<ReturnType<typeof db>, "select">,
+  row: typeof transactions.$inferSelect
+) {
+  if (row.statusBeforeMatch) return "manual"
+  if (row.legacyHoldOrigin) return row.legacyHoldOrigin
+  const creator = tx
     .select({ actor: changes.actor })
     .from(changes)
     .innerJoin(transactions, liveTransactionChange())
-    .where(and(eq(changes.entityId, id), eq(changes.action, "create")))
+    .where(and(eq(changes.entityId, row.id), eq(changes.action, "create")))
     .orderBy(changes.id)
     .get()?.actor
+  if (!creator) return "unknown"
+  return creator.startsWith("bank-sync") ? "bank" : "manual"
 }
 
 /**
@@ -315,6 +322,9 @@ export function applyRows(
         .map((r) => r.id)
     )
     const live = rows.filter((r) => !r.cancelled && !deleted.has(r.importedId))
+    const cancelled = new Set(
+      rows.filter((r) => r.cancelled).map((r) => r.importedId)
+    )
     const ids = live.map((r) => r.importedId)
     const known = new Map<string, typeof transactions.$inferSelect>()
     for (let i = 0; i < ids.length; i += 500) {
@@ -374,10 +384,15 @@ export function applyRows(
       ) {
         if (
           existing.pendingBankDate !== row.date ||
-          existing.pendingBankAmount !== row.amount
+          existing.pendingBankAmount !== row.amount ||
+          existing.importedPayee !== (row.payee || null)
         )
           tx.update(transactions)
-            .set({ pendingBankDate: row.date, pendingBankAmount: row.amount })
+            .set({
+              pendingBankDate: row.date,
+              pendingBankAmount: row.amount,
+              importedPayee: row.payee || null,
+            })
             .where(eq(transactions.id, existing.id))
             .run()
         continue
@@ -391,6 +406,8 @@ export function applyRows(
         tx.update(transactions)
           .set({
             status: row.status,
+            legacyHoldOrigin:
+              row.status === "pending" ? existing.legacyHoldOrigin : null,
             statusBeforeMatch:
               row.status === "pending" ? existing.statusBeforeMatch : null,
             pendingBankDate: null,
@@ -411,11 +428,47 @@ export function applyRows(
       .from(transactions)
       .where(pendingBankRows(accountId))
       .all()
+      .filter(
+        ({ row, bankDate }) =>
+          !settled.has(row.id) && (!from || bankDate >= from)
+      )
+    const claimed = new Set<number>()
+    const restoredPayees = new Map<number, string | null>()
     for (const { row: p, bankDate } of pending) {
       const bankAmount = p.pendingBankAmount ?? p.amount
-      if (settled.has(p.id) || (from && bankDate < from)) continue
+      const wasCancelled = cancelled.has(p.importedId!)
+      const candidates = wasCancelled ? [] : fresh
+      const exact = p.pendingBankDate
+        ? candidates.filter(
+            (row) =>
+              row.status === "pending" &&
+              row.date === bankDate &&
+              row.amount === bankAmount &&
+              (row.payee || null) === p.importedPayee
+          )
+        : []
+      if (
+        exact.length === 1 &&
+        !pending.some(
+          ({ row, bankDate: otherDate }) =>
+            row.id !== p.id &&
+            !cancelled.has(row.importedId!) &&
+            otherDate === bankDate &&
+            (row.pendingBankAmount ?? row.amount) === bankAmount &&
+            row.importedPayee === p.importedPayee
+        )
+      ) {
+        const [replacement] = exact
+        fresh = fresh.filter((r) => r !== replacement)
+        tx.update(transactions)
+          .set({ importedId: replacement.importedId })
+          .where(eq(transactions.id, p.id))
+          .run()
+        updated++
+        continue
+      }
       const payee = p.importedPayee?.toLowerCase() ?? ""
-      const booked = fresh
+      const booked = candidates
         .filter(
           (r) =>
             r.status === "cleared" &&
@@ -433,6 +486,7 @@ export function applyRows(
         tx.update(transactions)
           .set({
             importedId: booked.importedId,
+            legacyHoldOrigin: null,
             statusBeforeMatch: null,
             pendingBankDate: null,
             pendingBankAmount: null,
@@ -447,11 +501,14 @@ export function applyRows(
         updated++
         continue
       }
-      const addedBy = creator(tx, p.id)
-      if (!addedBy && !p.statusBeforeMatch) continue
-      if (p.statusBeforeMatch || !addedBy?.startsWith("bank-sync")) {
+      const origin = holdOrigin(tx, p)
+      if (origin === "unknown") continue
+      if (origin === "manual") {
+        if (wasCancelled || exact.length) claimed.add(p.id)
+        else if (p.pendingBankDate) restoredPayees.set(p.id, p.importedPayee)
         tx.update(transactions)
           .set({
+            legacyHoldOrigin: null,
             statusBeforeMatch: null,
             pendingBankDate: null,
             pendingBankAmount: null,
@@ -485,12 +542,13 @@ export function applyRows(
         )
         .all()
         .filter((t) => !t.importedId || !BANK_ID.test(t.importedId))
-      const claimed = new Set<number>()
       fresh = fresh.filter((row) => {
         const m = unlinked
           .filter(
             (t) =>
               !claimed.has(t.id) &&
+              (!restoredPayees.has(t.id) ||
+                restoredPayees.get(t.id) === (row.payee || null)) &&
               t.amount === row.amount &&
               daysApart(t.date, row.date) <= 3
           )
@@ -503,6 +561,7 @@ export function applyRows(
         tx.update(transactions)
           .set({
             importedId: row.importedId,
+            legacyHoldOrigin: null,
             statusBeforeMatch: row.status === "pending" ? m.status : null,
             pendingBankDate: provisional ? row.date : null,
             pendingBankAmount: provisional ? row.amount : null,
