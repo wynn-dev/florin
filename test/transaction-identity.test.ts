@@ -497,12 +497,20 @@ test.each(
   }
 )
 
-test.each(["forward", "reversed", "one exact"])(
-  "overlapping replacement windows consume each hold once: %s",
+test.each([
+  "forward",
+  "reversed",
+  "one exact",
+  "rent",
+  "rent reversed",
+  "rent initial",
+])(
+  "overlapping replacement windows consume each competing bank hold once: %s",
   (order) => {
     const accountId = account(`Sender ${order}`)
     const transferAccountId = account(`Receiver ${order}`)
     const dates = ["2026-12-05", "2026-12-08"]
+    const notes = order.startsWith("rent") ? "rent" : ""
     const ids = dates.map(
       (day, index) =>
         data.createTransaction("person", {
@@ -510,7 +518,8 @@ test.each(["forward", "reversed", "one exact"])(
           transferAccountId,
           date: day,
           amount: -10000,
-          status: index === 0 ? "pending" : "cleared",
+          notes,
+          status: !notes && index === 0 ? "pending" : "cleared",
         }).transferId!
     )
     const holds = dates.map((day) => ({
@@ -518,12 +527,13 @@ test.each(["forward", "reversed", "one exact"])(
       amount: 10000,
       importedId: `er:${day}`,
       payee: "Checking",
+      notes,
       status: "pending" as const,
       cancelled: false,
     }))
     const sync = (rows: Parameters<typeof applyRows>[2]) =>
       applyRows(bank, transferAccountId, rows, null)
-    expect(sync(holds).matched).toBe(2)
+    if (order !== "rent initial") expect(sync(holds).matched).toBe(2)
     if (order === "one exact") {
       const replacement = { ...holds[1], importedId: "er:last" }
       expect(sync([replacement]).added).toBe(0)
@@ -539,11 +549,18 @@ test.each(["forward", "reversed", "one exact"])(
     const next = ["2026-12-06", "2026-12-02"].map((day) => ({
       ...holds[0],
       date: day,
+      notes: day === "2026-12-06" ? notes : "",
       importedId: `er:${day}`,
     }))
-    expect(sync(order === "reversed" ? [...next].reverse() : next).added).toBe(
-      0
-    )
+    expect(
+      sync(order.endsWith("reversed") ? [...next].reverse() : next).added
+    ).toBe(0)
+    expect(sync(next).added).toBe(0)
+    expect(
+      data.getAccount(transferAccountId).balance +
+        data.getAccount(accountId).balance
+    ).toBe(0)
+    closeDatabase()
     expect(sync(next.map((row) => ({ ...row, status: "cleared" }))).added).toBe(
       0
     )
@@ -552,6 +569,72 @@ test.each(["forward", "reversed", "one exact"])(
       "2026-12-06",
     ])
     expect(data.getAccount(transferAccountId).clearedBalance).toBe(20000)
+  }
+)
+
+test.each(["dropped", "pending", "booked", "same payee", "same amount"])(
+  "a transfer does not consume an unrelated refund: %s",
+  (outcome) => {
+    const accountId = account(`Sender refund ${outcome}`)
+    const transferAccountId = account(`Receiver refund ${outcome}`)
+    const { transferId } = data.createTransaction("person", {
+      accountId,
+      transferAccountId,
+      date,
+      amount: -10000,
+      status: "cleared",
+    })
+    const transfer = {
+      date,
+      amount: 10000,
+      importedId: "er:old",
+      payee: "Checking",
+      status: "pending" as const,
+      cancelled: false,
+    }
+    const refund = {
+      ...transfer,
+      importedId: "er:refund",
+      payee: outcome === "same payee" ? transfer.payee : "Shop",
+      amount: outcome === "same amount" ? 10000 : 9000,
+    }
+    const sync = (rows: Parameters<typeof applyRows>[2]) =>
+      applyRows(bank, transferAccountId, rows, null)
+    const dropped = outcome === "dropped" || outcome.startsWith("same")
+    expect(sync(dropped ? [transfer, refund] : [transfer]).matched).toBe(1)
+    const paid = {
+      ...refund,
+      importedId: "er:paid",
+      status: "cleared" as const,
+    }
+    const next = {
+      ...transfer,
+      date: "2026-12-02",
+      importedId: "er:next",
+      status:
+        outcome === "pending" ? ("pending" as const) : ("cleared" as const),
+    }
+    const fetch = dropped ? [paid] : [paid, next]
+    expect(sync(fetch).added).toBe(dropped ? 0 : 1)
+    closeDatabase()
+    expect(sync(fetch.reverse()).added).toBe(0)
+    expect(data.getTransaction(transferId!)).toMatchObject({
+      amount: 10000,
+      importedId: dropped ? null : next.importedId,
+    })
+    expect(
+      data.listTransactions({ accountId: transferAccountId }).items
+    ).toContainEqual(
+      expect.objectContaining({
+        importedId: paid.importedId,
+        amount: refund.amount,
+        transferId: null,
+      })
+    )
+    expect(
+      data.getAccount(transferAccountId).balance +
+        data.getAccount(accountId).balance
+    ).toBe(refund.amount)
   }
 )
 

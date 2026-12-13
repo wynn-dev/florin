@@ -73,7 +73,7 @@ WITH recorded AS MATERIALIZED (
   FROM changes WHERE entity = 'transaction' AND entity_id IS NOT NULL AND action IN ('create', 'update', 'delete')
   GROUP BY entity_id
 ), silent_sources AS MATERIALIZED (
-  SELECT id, entity, entity_id, prior_drop, later_drop, action, released, paired,
+  SELECT id, entity, entity_id, prior_drop, later_drop, action, released, paired, direct_move,
     CASE WHEN entity = 'account' AND prior_max = 0 THEN 0 ELSE
       coalesce((SELECT prior_max FROM operations WHERE id = events.next_checkpoint),
         (SELECT max(id) FROM transactions)) - later_inserts END AS minimum_id
@@ -125,6 +125,14 @@ SELECT t.id, `account_id`, `date`, `amount`, `payee_id`, `category_id`, `notes`,
                 OR current.released > redirect.id OR other.released > redirect.id)
           )))
           OR (s.entity = 'transaction' AND s.entity_id < t.id AND (s.action = 'update' OR s.entity_id = t.id - 1)
+            AND (original.account_id IS NOT t.account_id OR s.direct_move > s.id OR current.direct_move > s.id OR EXISTS (
+              SELECT 1 FROM changes link JOIN events redirect ON redirect.id > link.id
+                AND redirect.entity = 'transaction' AND redirect.action = 'update' AND redirect.can_insert
+                AND redirect.entity_id NOT IN (t.id, s.entity_id)
+                AND (redirect.entity_id = link.related_id OR (link.related_id IS NULL AND redirect.entity_id > link.entity_id))
+              WHERE link.entity = 'transaction' AND link.entity_id IN (t.id, s.entity_id) AND link.id > s.id
+                AND link.action = 'update' AND (link.related_id IS NOT NULL OR lower(link.detail) LIKE '%made a transfer to %')
+            ))
             AND (original.transfer_id IS NULL OR original.transfer_id = t.id OR s.paired > s.id OR partner.paired > s.id)
             AND (t.transfer_id = s.entity_id OR s.later_drop IS NOT NULL OR s.released > s.id OR current.released > s.id)))
       ) THEN 'unknown' ELSE 'bank' END

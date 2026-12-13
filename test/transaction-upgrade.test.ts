@@ -343,6 +343,38 @@ test.each(["redirect", "unlink", "relink"])(
   }
 )
 
+test.each(["unlink", "redirect", "both"])(
+  "undoing a transfer in the hold's own account cannot have generated the hold: %s",
+  (operation) => {
+    const old = legacyLedger()
+    old.exec(`
+    INSERT INTO accounts (name, type, currency, on_budget) VALUES
+      ('Current', 'checking', 'EUR', 1), ('Savings', 'checking', 'EUR', 1), ('Third', 'checking', 'EUR', 1);
+    INSERT INTO transactions (id, account_id, date, amount, imported_id, status) VALUES
+      (1, 1, '${date}', -100, 'er:other', 'cleared'), (3, 1, '${date}', -5000, 'pend:hold', 'pending');
+    INSERT INTO changes (actor, action, entity, entity_id, summary, detail) VALUES
+      ('person', 'create', 'transaction', 1, 'Purchase', 'Added'),
+      ('${actor}', 'create', 'transaction', 2, 'Other hold', 'Added'),
+      ('${actor}', 'create', 'transaction', 3, 'Hold', 'Added'),
+      ('${actor}', 'delete', 'transaction', NULL, 'Removed one hold', NULL),
+      ('person', 'update', 'transaction', 1, 'Transfer', 'Made a transfer to Savings'),
+      ${operation === "redirect" ? "('person', 'update', 'transaction', 1, 'Redirect', 'Made a transfer to Third')," : ""}
+      ('person', 'update', 'transaction', 1, 'Unlink', 'No longer a transfer'),
+      ${
+        operation === "both"
+          ? `('person', 'update', 'transaction', 3, 'Transfer', 'Made a transfer to Savings'),
+      ('person', 'update', 'transaction', 3, 'Unlink', 'No longer a transfer'),`
+          : ""
+      }
+      ('${actor}', 'update', 'transaction', NULL, 'Matched', NULL);
+  `)
+    old.close()
+    expect(applyRows(actor, 1, [], null).removed).toBe(1)
+    expect(data.getAccount(1).balance).toBe(-100)
+    expect(data.getAccount(2).balance).toBe(0)
+  }
+)
+
 test("an actual counterpart edit can move a reused opening balance before a bank match", () => {
   const old = legacyLedger()
   old.exec(`
@@ -366,9 +398,11 @@ test("an actual counterpart edit can move a reused opening balance before a bank
   expect(data.getAccount(3).balance).toBe(5000)
 })
 
-test("a reused, matched mirror stays protected even after unlink", () => {
-  const old = legacyLedger()
-  old.exec(`
+test.each(["neither", "source", "mirror"])(
+  "a reused, matched mirror stays protected after unlink and moving %s",
+  (move) => {
+    const old = legacyLedger()
+    old.exec(`
     INSERT INTO accounts (name, type, currency, on_budget) VALUES
       ('Current', 'checking', 'EUR', 1), ('Other', 'checking', 'EUR', 1);
     INSERT INTO transactions (account_id, date, amount) VALUES (1, '${date}', 5000);
@@ -385,11 +419,20 @@ test("a reused, matched mirror stays protected even after unlink", () => {
       (5, '${actor}', 'update', 'transaction', NULL, 'Matched', NULL),
       (6, 'person', 'update', 'transaction', 1, 'Unlink', 'No longer a transfer');
   `)
-  old.close()
-  expect(data.getActivityEntry(2).transactions).toBe(0)
-  expect(applyRows(actor, 2, [], null).removed).toBe(0)
-  expect(data.getTransaction(2).amount).toBe(-5000)
-})
+    if (move !== "neither") {
+      const id = move === "source" ? 1 : 2
+      old.exec(`UPDATE transactions SET account_id = ${3 - id} WHERE id = ${id};
+      INSERT INTO changes (batch, actor, action, entity, entity_id, summary, detail) VALUES
+        (7, 'person', 'update', 'transaction', ${id}, 'Move', 'Moved to ${id === 1 ? "Other" : "Current"}')`)
+    }
+    old.close()
+    expect(data.getActivityEntry(2).transactions).toBe(0)
+    expect(applyRows(actor, move === "mirror" ? 1 : 2, [], null).removed).toBe(
+      0
+    )
+    expect(data.getTransaction(2).amount).toBe(-5000)
+  }
+)
 
 test("a manual match after a reused bank ID is unmatched, not deleted", () => {
   const old = legacyLedger()

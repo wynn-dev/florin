@@ -269,55 +269,46 @@ type LedgerRow = typeof transactions.$inferSelect
 type Choices = { row: LedgerRow; bankDate: string; candidates: Row[] }
 
 function assignRows(entries: Choices[]) {
-  const matches = new Map<Row, LedgerRow>()
-  const remaining = new Set(entries.map(({ row }) => row.id))
-  for (const preferNotes of [true, false]) {
-    const choices = new Map<number, Choices>()
-    for (const { row, bankDate, candidates } of entries) {
-      if (!remaining.has(row.id)) continue
-      const available = candidates.filter(
-        (candidate) =>
-          !matches.has(candidate) &&
-          (!preferNotes || (row.notes !== "" && row.notes === candidate.notes))
-      )
-      if (available.length)
-        choices.set(row.id, { row, bankDate, candidates: available })
-    }
-    for (const [candidate, id] of assignAvailable(choices)) {
-      matches.set(candidate, choices.get(id)!.row)
-      remaining.delete(id)
-    }
-  }
-  return matches
-}
-
-function assignAvailable(choices: Map<number, Choices>) {
-  const owners = new Map<Row, number>()
-  const unmatched = new Set(choices.keys())
-  const pairs = [...choices].flatMap(([id, { bankDate, candidates }]) =>
+  const choices = new Map<LedgerRow, Row[]>()
+  const owners = new Map<Row, LedgerRow>()
+  const unmatched = new Set(entries.map(({ row }) => row))
+  const pairs = entries.flatMap(({ row, bankDate, candidates }) =>
     candidates.map((candidate) => ({
-      id,
+      row,
       candidate,
+      exact:
+        BANK_ID.test(row.importedId ?? "") &&
+        candidate.amount === (row.pendingBankAmount ?? row.amount) &&
+        candidate.payee.toLowerCase() ===
+          (row.importedPayee?.toLowerCase() ?? ""),
+      named: row.notes !== "" && row.notes === candidate.notes,
       distance: daysApart(bankDate, candidate.date),
     }))
   )
-  pairs.sort((left, right) => left.distance - right.distance)
-  for (const { id, candidate } of pairs) {
-    if (owners.has(candidate) || !unmatched.delete(id)) continue
-    owners.set(candidate, id)
+  pairs.sort(
+    (left, right) =>
+      Number(right.exact) - Number(left.exact) ||
+      Number(right.named) - Number(left.named) ||
+      left.distance - right.distance
+  )
+  for (const { row, candidate } of pairs) {
+    if (!choices.has(row)) choices.set(row, [])
+    choices.get(row)!.push(candidate)
+    if (owners.has(candidate) || !unmatched.delete(row)) continue
+    owners.set(candidate, row)
   }
-  function assign(id: number, visited: Set<number>): boolean {
-    if (visited.has(id)) return false
-    visited.add(id)
-    const { candidates } = choices.get(id)!
+  function assign(row: LedgerRow, visited: Set<LedgerRow>): boolean {
+    if (visited.has(row)) return false
+    visited.add(row)
+    const candidates = choices.get(row) ?? []
     const match =
       candidates.find((candidate) => !owners.has(candidate)) ??
       candidates.find((candidate) => assign(owners.get(candidate)!, visited))
     if (!match) return false
-    owners.set(match, id)
+    owners.set(match, row)
     return true
   }
-  for (const id of unmatched) assign(id, new Set())
+  for (const row of unmatched) assign(row, new Set())
   return owners
 }
 
@@ -351,7 +342,7 @@ function holdOrigin(
  * - a pending row the bank books under the same id turns booked in place;
  * - a pending row the bank no longer reports as pending becomes the nearest
  *   booked row new in this fetch (same sign, date within 7 days, same payee
- *   text or an amount within 20%), keeping its category and notes and taking
+ *   text or an amount within 20%, exact for transfers), keeping its category and notes and taking
  *   the booked amount; with no such row it is deleted, unless it was typed
  *   in (and only matched to the bank's pending row): that one is unmatched
  *   and stays, the person's;
@@ -489,14 +480,11 @@ export function applyRows(
         ({ row, bankDate }) =>
           !settled.has(row.id) && (!from || bankDate >= from)
       )
-    function candidatesFor(
-      { row, bankDate }: (typeof pending)[number],
-      candidates: Row[],
-      transfer: boolean
-    ) {
+    function candidatesFor({ row, bankDate }: (typeof pending)[number]) {
+      const transfer = row.pendingBankDate || row.transferId
       const bankAmount = row.pendingBankAmount ?? row.amount
       const payee = row.importedPayee?.toLowerCase() ?? ""
-      return candidates
+      return fresh
         .filter((r) =>
           r.status === "pending"
             ? transfer &&
@@ -506,7 +494,10 @@ export function applyRows(
             : Math.sign(r.amount) === Math.sign(bankAmount) &&
               daysApart(r.date, bankDate) <= 7 &&
               ((payee !== "" && r.payee.toLowerCase() === payee) ||
-                Math.abs(r.amount - bankAmount) <= Math.abs(bankAmount) * 0.2)
+                (transfer
+                  ? r.amount === bankAmount
+                  : Math.abs(r.amount - bankAmount) <=
+                    Math.abs(bankAmount) * 0.2))
         )
         .sort(
           (a, b) =>
@@ -518,14 +509,10 @@ export function applyRows(
     }
     const assigned = assignRows(
       pending
-        .filter(
-          ({ row }) =>
-            (row.pendingBankDate || row.transferId) &&
-            !cancelled.has(row.importedId!)
-        )
+        .filter(({ row }) => !cancelled.has(row.importedId!))
         .map((entry) => ({
           ...entry,
-          candidates: candidatesFor(entry, fresh, true),
+          candidates: candidatesFor(entry),
         }))
     )
     const replacements = new Map(
@@ -533,9 +520,8 @@ export function applyRows(
     )
     fresh = fresh.filter((row) => !assigned.has(row))
     const claimed = new Set<number>()
-    for (const { row: p, bankDate } of pending) {
+    for (const { row: p } of pending) {
       const wasCancelled = cancelled.has(p.importedId!)
-      const candidates = wasCancelled ? [] : fresh
       const replacement = replacements.get(p.id)
       if (replacement?.status === "pending") {
         tx.update(transactions)
@@ -550,10 +536,8 @@ export function applyRows(
         updated++
         continue
       }
-      const booked =
-        replacement ?? candidatesFor({ row: p, bankDate }, candidates, false)[0]
+      const booked = replacement
       if (booked) {
-        fresh = fresh.filter((r) => r !== booked)
         mirrorBooking(p, booked.amount)
         tx.update(transactions)
           .set({
