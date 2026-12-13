@@ -121,7 +121,13 @@ SELECT t.id, `account_id`, `date`, `amount`, `payee_id`, `category_id`, `notes`,
               LEFT JOIN recorded predecessor ON predecessor.entity_id = t.id - 1
               WHERE loss.released > s.id AND (predecessor.last_delete > s.id OR
                 (loss.leg <> t.id - 1 AND (editor.first_create IS NULL OR editor.first_create > loss.released
-                  OR predecessor.first_create IS NULL OR predecessor.first_create > loss.released)))
+                  OR predecessor.first_create IS NULL OR predecessor.first_create > loss.released)
+                  AND (predecessor.bank_created IS NOT 1 OR EXISTS (
+                    SELECT 1 FROM silent_sources prior
+                    WHERE prior.id < s.id AND prior.id > predecessor.last_create AND prior.minimum_id <= t.id - 1
+                      AND (prior.prior_drop > predecessor.last_create OR prior.id > predecessor.last_delete)
+                      AND (prior.entity = 'account' OR prior.entity_id < t.id - 1)
+                  ))))
             ))
           AND ((s.entity = 'account' AND (s.entity_id = t.account_id OR current.direct_move > s.id OR EXISTS (
             SELECT 1 FROM changes link JOIN events redirect ON redirect.id > link.id

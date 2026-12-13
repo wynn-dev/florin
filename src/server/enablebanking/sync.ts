@@ -275,21 +275,27 @@ function assignRows(entries: Choices[]) {
   const owners = new Map<Row, Match>()
   const named = BigInt(7 * entries.length + 1)
   const matched = named * named
-  const exact = matched * named
+  const bankDateWeight = matched * named
+  const bankMemoWeight = bankDateWeight * named
+  const exact = bankMemoWeight * named
   for (const { row, bankDate, candidates } of entries) {
     if (!candidates.length) continue
     choices.set(
       row,
       candidates.map((candidate) => {
-        let score = matched - BigInt(daysApart(bankDate, candidate.date))
-        if (row.notes && row.notes === candidate.notes) score += named
+        const distance = BigInt(daysApart(bankDate, candidate.date))
+        const sameMemo = row.notes !== "" && row.notes === candidate.notes
+        let score = matched - distance
+        if (sameMemo) score += named
         if (
           BANK_ID.test(row.importedId ?? "") &&
           candidate.amount === (row.pendingBankAmount ?? row.amount) &&
           candidate.payee.toLowerCase() ===
             (row.importedPayee?.toLowerCase() ?? "")
-        )
-          score += exact
+        ) {
+          score += exact - distance * bankDateWeight
+          if (sameMemo) score += bankMemoWeight
+        }
         return { row, candidate, score }
       })
     )

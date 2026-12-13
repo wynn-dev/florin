@@ -638,17 +638,21 @@ test.each(["dropped", "pending", "booked", "same payee", "same amount"])(
   }
 )
 
-test.each([true, false])(
-  "two weak bookings cannot displace an exact refund, refund first: %s",
-  (first) => {
-    const accountId = account(`Sender ${first}`)
-    const transferAccountId = account(`Recipient ${first}`)
+test.each(
+  [9000, 10000].flatMap((amount) =>
+    [true, false].map((first) => ({ amount, first }))
+  )
+)(
+  "two weaker bookings cannot displace an exact refund of $amount, refund first: $first",
+  ({ first, amount }) => {
+    const accountId = account(`Sender ${first} ${amount}`)
+    const transferAccountId = account(`Recipient ${first} ${amount}`)
     const sync = (rows: Parameters<typeof applyRows>[2]) =>
       applyRows(bank, transferAccountId, rows, null)
     const refund = {
-      date,
+      date: amount === 10000 ? "2026-12-07" : date,
       payee: "Checking",
-      amount: 9000,
+      amount,
       notes: "Refund",
       importedId: "er:refund",
       status: "pending" as const,
@@ -665,6 +669,7 @@ test.each([true, false])(
     })
     const transfer = {
       ...refund,
+      date,
       amount: 10000,
       notes: "rent",
       importedId: "er:rent",
@@ -680,6 +685,7 @@ test.each([true, false])(
     }
     const extra = {
       ...paid,
+      date: amount === 10000 ? "2026-12-09" : date,
       payee: "Shop",
       notes: "Separate",
       amount: 8500,
@@ -691,7 +697,7 @@ test.each([true, false])(
     expect(sync(bookings.reverse()).added).toBe(0)
     expect(data.getTransaction(refundId)).toMatchObject({
       importedId: paid.importedId,
-      amount: 9000,
+      amount,
       notes: "Refund",
     })
     expect(data.getTransaction(transferId!)).toMatchObject({
@@ -700,11 +706,13 @@ test.each([true, false])(
       notes: "rent",
       status: "cleared",
     })
-    expect(data.getAccount(transferAccountId).clearedBalance).toBe(27500)
+    expect(data.getAccount(transferAccountId).clearedBalance).toBe(
+      18500 + amount
+    )
     expect(
       data.getAccount(accountId).balance +
         data.getAccount(transferAccountId).balance
-    ).toBe(17500)
+    ).toBe(8500 + amount)
   }
 )
 
