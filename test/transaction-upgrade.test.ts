@@ -221,6 +221,52 @@ test.each(["memo", "two edits", "unrelated opening", "other transfer"])(
   }
 )
 
+test.each(["transfer", "later purchase", "move back"])(
+  "a higher surviving purchase rules out replacing a bank hold with an opening balance: %s",
+  (activity) => {
+    const old = legacyLedger()
+    old.exec(`
+      INSERT INTO accounts (name, type, currency, on_budget) VALUES
+        ('Current', 'checking', 'EUR', 1), ('Savings', 'checking', 'EUR', 1);
+      INSERT INTO transactions (id, account_id, date, amount, imported_id, status, transfer_id) VALUES
+        (1, 1, '${date}', -5000, 'pend:hold', 'pending', 4),
+        (3, 1, '${date}', -100, 'er:other', 'cleared', NULL),
+        (4, 2, '${date}', 5000, NULL, 'pending', 1);
+      INSERT INTO changes (actor, action, entity, entity_id, summary, detail) VALUES
+        ('person', 'create', 'account', 1, 'Current', NULL),
+        ('${actor}', 'create', 'transaction', 1, 'Hold', 'Added'),
+        ('${actor}', 'create', 'transaction', 2, 'Other hold', 'Added'),
+        ('person', 'create', 'transaction', 3, 'Purchase', 'Added'),
+        ('${actor}', 'delete', 'transaction', NULL, 'Removed one hold', NULL),
+        ('person', 'create', 'account', 2, 'Savings', NULL),
+        ('person', 'update', 'transaction', 1, 'Transfer', 'Made a transfer to Savings'),
+        ('${actor}', 'update', 'transaction', NULL, 'Matched', NULL);
+    `)
+    if (activity !== "transfer")
+      old.exec(`
+        INSERT INTO accounts (name, type, currency, on_budget) VALUES ('Other', 'checking', 'EUR', 1);
+        INSERT INTO changes (actor, action, entity, entity_id, summary, detail) VALUES
+          ('person', 'create', 'account', 3, 'Other', NULL),
+          ('person', 'update', 'transaction', 1, 'Move', 'Moved to Other'),
+          ('person', 'update', 'transaction', 1, 'Move', 'Moved to Current');
+      `)
+    if (activity === "later purchase")
+      old.exec(`
+        INSERT INTO transactions (account_id, date, amount) VALUES (1, '${date}', -200), (1, '${date}', -300);
+        INSERT INTO changes (actor, action, entity, entity_id, summary, detail) VALUES
+          ('person', 'create', 'transaction', 5, 'Later', 'Added'),
+          ('person', 'create', 'transaction', 6, 'Later again', 'Added');
+      `)
+    old.close()
+    expect(applyRows(actor, 1, [], null).removed).toBe(1)
+    expect(data.getAccount(1).balance).toBe(
+      activity === "later purchase" ? -600 : -100
+    )
+    expect(data.getAccount(2).balance).toBe(0)
+    expect(data.getTransaction(3).importedId).toBe("er:other")
+  }
+)
+
 test("a reused, matched mirror stays protected even after unlink", () => {
   const old = legacyLedger()
   old.exec(`

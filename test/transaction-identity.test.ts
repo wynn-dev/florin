@@ -307,6 +307,91 @@ test.each([
   })
 })
 
+test.each([
+  "both",
+  "revised",
+  "mixed",
+  "cancel",
+  "drop",
+  "extra",
+  "no remittance",
+])(
+  "equal transfer holds consume changed references one-to-one: %s",
+  (scenario) => {
+    const accountId = account(`Checking ${scenario}`)
+    const transferAccountId = account(`Savings ${scenario}`)
+    const keys = ["rent", "bills"]
+    const mirrors = keys.map(
+      (notes) =>
+        data.createTransaction("mcp:Test", {
+          accountId,
+          transferAccountId,
+          date,
+          amount: -10000,
+          notes,
+        }).transferId!
+    )
+    const row = (
+      key: string,
+      prefix: string,
+      status: "PDNG" | "BOOK" | "CNCL" = "PDNG"
+    ) => ({
+      transaction_date: date,
+      entry_reference: prefix + key,
+      status,
+      transaction_amount: { amount: "100.00", currency: "EUR" },
+      credit_debit_indicator: "CRDT" as const,
+      debtor: { name: "Checking" },
+      remittance_information: scenario === "no remittance" ? [] : [key],
+    })
+    const sync = (rows: ReturnType<typeof row>[]) =>
+      applyRows(
+        bank,
+        transferAccountId,
+        mapTransactions(rows, "fixture", "EUR"),
+        null
+      )
+    const initial = keys.map((key) => row(key, "hold"))
+    expect(sync([...initial].reverse()).matched).toBe(2)
+    const revised = scenario === "revised" ? "2026-12-08" : date
+    sync(initial.map((item) => ({ ...item, transaction_date: revised })))
+    closeDatabase()
+    const replacement = keys.map((key) => ({
+      ...row(key, "next"),
+      transaction_date: revised,
+    }))
+    if (scenario === "mixed") replacement[0].status = "BOOK"
+    if (scenario === "cancel") replacement[0] = row("rent", "hold", "CNCL")
+    if (scenario === "drop") replacement.shift()
+    if (scenario === "extra") replacement.push(row("third", "next"))
+    const extra = Number(scenario === "extra")
+    expect(sync([...replacement].reverse()).added).toBe(extra)
+    expect(sync(replacement).added).toBe(0)
+    expect(data.getAccount(transferAccountId).balance).toBe(
+      20000 + extra * 10000
+    )
+    const booked = replacement
+      .filter((item) => item.status !== "CNCL")
+      .map((item) => ({ ...item, status: "BOOK" as const }))
+    closeDatabase()
+    expect(sync(booked).added).toBe(0)
+    expect(sync([...booked].reverse()).updated).toBe(0)
+    expect(data.getAccount(transferAccountId).clearedBalance).toBe(
+      20000 + extra * 10000
+    )
+    const saved = mirrors.map((id) => data.getTransaction(id))
+    expect(saved.map((item) => item.notes)).toEqual(keys)
+    const references = saved.map((item) => item.importedId)
+    if (scenario === "no remittance")
+      expect(references.sort()).toEqual(["er:nextbills", "er:nextrent"])
+    else
+      expect(references).toEqual([
+        scenario === "cancel" || scenario === "drop" ? null : "er:nextrent",
+        "er:nextbills",
+      ])
+  }
+)
+
 test("delete refuses the whole selection if Undo cannot recreate an old imbalance", () => {
   const accountId = account("Legacy transfer")
   const transferAccountId = account("Legacy mirror")

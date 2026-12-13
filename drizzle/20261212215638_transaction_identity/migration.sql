@@ -38,32 +38,46 @@ WITH recorded AS MATERIALIZED (
     AND (actor = 'bank-sync' OR actor GLOB 'bank-sync:*')
 ), operations AS (
   SELECT id, action, entity, entity_id, detail,
+    CASE WHEN entity = 'transaction' AND action = 'create' THEN entity_id - 1
+         WHEN entity = 'account' AND actor = 'ibkr' THEN 0 END AS prior_max,
     CASE WHEN entity = 'account' AND (action = 'create' OR (action = 'update' AND actor = 'ibkr')) THEN 0
          WHEN entity = 'transaction' AND action IN ('create', 'update') THEN entity_id END AS source
   FROM changes
   WHERE entity IN ('account', 'transaction') AND related_id IS NULL
+), allocations AS (
+  SELECT *, count(prior_max) OVER (ORDER BY id) AS epoch,
+    action = 'create' OR (action = 'update' AND source IS NOT NULL
+      AND (entity = 'account' OR detail IS NULL OR lower(detail) LIKE '%made a transfer to %')) AS can_insert
+  FROM operations
 ), events AS (
-  SELECT id, action, entity, entity_id, detail, source, last_match,
+  SELECT id, action, entity, entity_id, last_match, can_insert, prior_max,
+    min(id) FILTER (WHERE prior_max IS NOT NULL) OVER later AS next_checkpoint,
+    count(*) FILTER (WHERE can_insert) OVER (
+      PARTITION BY epoch ORDER BY id ROWS BETWEEN 1 FOLLOWING AND UNBOUNDED FOLLOWING) AS later_inserts,
     max(id) FILTER (WHERE action = 'delete' AND (entity = 'account' OR entity_id IS NULL))
       OVER (ORDER BY id ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING) AS prior_drop,
     max(id) FILTER (WHERE action = 'delete' AND (entity = 'account' OR entity_id IS NULL))
       OVER later AS later_drop,
     min(source) OVER later AS later_source,
     min(source) FILTER (WHERE id < last_match) OVER later AS matched_source
-  FROM operations CROSS JOIN bank_matches
+  FROM allocations CROSS JOIN bank_matches
   WINDOW later AS (ORDER BY id ROWS BETWEEN 1 FOLLOWING AND UNBOUNDED FOLLOWING)
 ), leg_edits AS MATERIALIZED (
   SELECT entity_id AS leg,
     max(id) FILTER (WHERE action = 'delete' OR detail IS NULL OR lower(detail) LIKE '%no longer a transfer%') AS released,
-    max(id) FILTER (WHERE related_id IS NOT NULL OR detail IS NULL OR lower(detail) LIKE '%moved to %'
-      OR lower(detail) LIKE '%made a transfer to %') AS moved_or_linked
+    max(id) FILTER (WHERE detail IS NULL OR lower(detail) LIKE '%moved to %'
+      OR ((related_id IS NOT NULL OR lower(detail) LIKE '%made a transfer to %')
+        AND id < (SELECT max(id) FROM allocations WHERE entity = 'transaction' AND action = 'update' AND can_insert))) AS possible_move
   FROM changes WHERE entity = 'transaction' AND entity_id IS NOT NULL AND action IN ('update', 'delete')
   GROUP BY entity_id
 ), silent_sources AS MATERIALIZED (
-  SELECT id, entity, entity_id, prior_drop, later_drop, action, released FROM events
+  SELECT id, entity, entity_id, prior_drop, later_drop, action, released,
+    CASE WHEN entity = 'account' AND prior_max = 0 THEN 0 ELSE
+      coalesce((SELECT prior_max FROM operations WHERE id = events.next_checkpoint),
+        (SELECT max(id) FROM transactions)) - later_inserts END AS minimum_id
+  FROM events
   LEFT JOIN leg_edits ON leg = entity_id AND entity = 'transaction'
-  WHERE id < last_match AND (action = 'create' OR (action = 'update' AND source IS NOT NULL
-    AND (entity = 'account' OR detail IS NULL OR lower(detail) LIKE '%made a transfer to %')))
+  WHERE id < last_match AND can_insert
 ), losses AS MATERIALIZED (
   SELECT id, later_source, matched_source, CASE WHEN action = 'delete' THEN 0 ELSE entity_id END AS survivor,
     CASE WHEN entity = 'transaction' THEN entity_id END AS source_id
@@ -93,8 +107,9 @@ SELECT t.id, `account_id`, `date`, `amount`, `payee_id`, `category_id`, `notes`,
       WHEN NOT EXISTS (SELECT 1 FROM changes WHERE id = last_create
         AND (actor = 'bank-sync' OR actor GLOB 'bank-sync:*')) THEN 'manual'
       WHEN EXISTS (
-        SELECT 1 FROM silent_sources s WHERE s.id > last_create AND (NOT bank_created OR s.prior_drop > last_create)
-          AND ((s.entity = 'account' AND (s.entity_id = t.account_id OR current.moved_or_linked > s.id))
+        SELECT 1 FROM silent_sources s WHERE s.id > last_create AND t.id >= s.minimum_id
+          AND (NOT bank_created OR s.prior_drop > last_create)
+          AND ((s.entity = 'account' AND (s.entity_id = t.account_id OR current.possible_move > s.id))
           OR (s.entity = 'transaction' AND s.entity_id < t.id AND (s.action = 'update' OR s.entity_id = t.id - 1)
             AND (t.transfer_id = s.entity_id OR s.later_drop IS NOT NULL OR s.released > s.id OR current.released > s.id)))
       ) THEN 'unknown' ELSE 'bank' END

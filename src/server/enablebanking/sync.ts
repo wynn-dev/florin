@@ -427,38 +427,44 @@ export function applyRows(
       .select({ row: transactions, bankDate: pendingDate })
       .from(transactions)
       .where(pendingBankRows(accountId))
+      .orderBy(transactions.id)
       .all()
       .filter(
         ({ row, bankDate }) =>
           !settled.has(row.id) && (!from || bankDate >= from)
       )
+    const replacements = new Map<number, Row>()
+    const available = fresh
+      .filter((row) => row.status === "pending")
+      .sort((left, right) => left.importedId.localeCompare(right.importedId))
+    for (const preferNotes of [true, false]) {
+      for (const { row, bankDate } of pending) {
+        if (!available.length) break
+        if (
+          (!row.pendingBankDate && !row.transferId) ||
+          cancelled.has(row.importedId!) ||
+          replacements.has(row.id)
+        )
+          continue
+        const index = available.findIndex(
+          (candidate) =>
+            candidate.date === bankDate &&
+            candidate.amount === (row.pendingBankAmount ?? row.amount) &&
+            (candidate.payee || null) === row.importedPayee &&
+            (!preferNotes ||
+              (row.notes !== "" && row.notes === candidate.notes))
+        )
+        if (index >= 0) replacements.set(row.id, available.splice(index, 1)[0])
+      }
+    }
     const claimed = new Set<number>()
     const restoredPayees = new Map<number, string | null>()
     for (const { row: p, bankDate } of pending) {
       const bankAmount = p.pendingBankAmount ?? p.amount
       const wasCancelled = cancelled.has(p.importedId!)
       const candidates = wasCancelled ? [] : fresh
-      const exact = p.pendingBankDate
-        ? candidates.filter(
-            (row) =>
-              row.status === "pending" &&
-              row.date === bankDate &&
-              row.amount === bankAmount &&
-              (row.payee || null) === p.importedPayee
-          )
-        : []
-      if (
-        exact.length === 1 &&
-        !pending.some(
-          ({ row, bankDate: otherDate }) =>
-            row.id !== p.id &&
-            !cancelled.has(row.importedId!) &&
-            otherDate === bankDate &&
-            (row.pendingBankAmount ?? row.amount) === bankAmount &&
-            row.importedPayee === p.importedPayee
-        )
-      ) {
-        const [replacement] = exact
+      const replacement = replacements.get(p.id)
+      if (replacement) {
         fresh = fresh.filter((r) => r !== replacement)
         tx.update(transactions)
           .set({ importedId: replacement.importedId })
@@ -478,7 +484,9 @@ export function applyRows(
               Math.abs(r.amount - bankAmount) <= Math.abs(bankAmount) * 0.2)
         )
         .sort(
-          (a, b) => daysApart(a.date, bankDate) - daysApart(b.date, bankDate)
+          (a, b) =>
+            daysApart(a.date, bankDate) - daysApart(b.date, bankDate) ||
+            Number(b.notes === p.notes) - Number(a.notes === p.notes)
         )[0]
       if (booked) {
         fresh = fresh.filter((r) => r !== booked)
@@ -504,7 +512,7 @@ export function applyRows(
       const origin = holdOrigin(tx, p)
       if (origin === "unknown") continue
       if (origin === "manual") {
-        if (wasCancelled || exact.length) claimed.add(p.id)
+        if (wasCancelled) claimed.add(p.id)
         else if (p.pendingBankDate) restoredPayees.set(p.id, p.importedPayee)
         tx.update(transactions)
           .set({
@@ -553,7 +561,9 @@ export function applyRows(
               daysApart(t.date, row.date) <= 3
           )
           .sort(
-            (a, b) => daysApart(a.date, row.date) - daysApart(b.date, row.date)
+            (a, b) =>
+              daysApart(a.date, row.date) - daysApart(b.date, row.date) ||
+              Number(b.notes === row.notes) - Number(a.notes === row.notes)
           )[0]
         if (!m) return true
         claimed.add(m.id)
