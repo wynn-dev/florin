@@ -55,6 +55,9 @@ WITH recorded AS MATERIALIZED (
   FROM operations
 ), events AS (
   SELECT id, action, entity, entity_id, last_match, can_insert, prior_max,
+    (SELECT count(*) FROM accounts)
+      - count(*) FILTER (WHERE entity = 'account' AND action = 'create') OVER later
+      + count(*) FILTER (WHERE entity = 'account' AND action = 'delete') OVER later AS account_count,
     min(id) FILTER (WHERE prior_max IS NOT NULL) OVER later AS next_checkpoint,
     count(*) FILTER (WHERE can_insert) OVER (
       PARTITION BY epoch ORDER BY id ROWS BETWEEN 1 FOLLOWING AND UNBOUNDED FOLLOWING) AS later_inserts,
@@ -75,7 +78,7 @@ WITH recorded AS MATERIALIZED (
   FROM changes WHERE entity = 'transaction' AND entity_id IS NOT NULL AND action IN ('create', 'update', 'delete')
   GROUP BY entity_id
 ), silent_sources AS MATERIALIZED (
-  SELECT id, entity, entity_id, prior_drop, later_drop, action, released, paired, direct_move,
+  SELECT id, entity, entity_id, prior_drop, later_drop, action, released, paired, direct_move, account_count,
     CASE WHEN entity = 'account' AND prior_max = 0 THEN 0 ELSE
       coalesce((SELECT prior_max FROM operations WHERE id = events.next_checkpoint),
         (SELECT max(id) FROM transactions)) - later_inserts END AS minimum_id
@@ -91,16 +94,27 @@ WITH recorded AS MATERIALIZED (
       SELECT 1 FROM silent_sources prior
       WHERE prior.id < (SELECT max(id) FROM bank_updates WHERE id < leg.released)
         AND prior.minimum_id <= original.id
-        AND (prior.entity = 'account' OR (prior.entity_id < original.id
+        AND (prior.entity = 'account' OR (prior.account_count >= 2 AND prior.entity_id < original.id
           AND (prior.action = 'update' OR prior.entity_id = original.id - 1)))
         AND ((prior.entity = 'account' AND prior.entity_id = original.account_id)
           OR (prior.entity = 'transaction' AND NOT EXISTS (
             SELECT 1 FROM changes a WHERE a.entity = 'account' AND a.entity_id = original.account_id
               AND a.action = 'create' AND a.id > prior.id))
           OR leg.direct_move > prior.id OR EXISTS (
-            SELECT 1 FROM events redirect WHERE redirect.id > prior.id AND redirect.can_insert
-              AND redirect.entity = 'transaction' AND redirect.action = 'update'
-              AND redirect.entity_id <> original.id))
+            SELECT 1 FROM changes link JOIN events redirect ON redirect.id > link.id
+              AND redirect.entity = 'transaction' AND redirect.action = 'update' AND redirect.can_insert
+            LEFT JOIN leg_edits other ON other.leg = redirect.entity_id
+            WHERE link.entity = 'transaction' AND (
+              (link.id = prior.id AND redirect.entity_id = prior.entity_id)
+              OR (link.id > prior.id AND link.entity_id = original.id AND link.action = 'update'
+                AND (link.related_id = redirect.entity_id OR (link.related_id IS NULL AND redirect.entity_id > original.id
+                  AND (link.detail IS NULL OR lower(link.detail) LIKE '%made a transfer to %')))))
+              AND NOT EXISTS (SELECT 1 FROM changes unlink WHERE unlink.entity = 'transaction'
+                AND unlink.entity_id IN (original.id, redirect.entity_id) AND unlink.id > link.id AND unlink.id < redirect.id
+                AND (unlink.action = 'delete' OR unlink.detail GLOB 'No longer a transfer*'
+                  OR unlink.detail GLOB 'Category cleared, no longer a transfer*'))
+              AND (original.transfer_id = redirect.entity_id OR redirect.later_drop IS NOT NULL
+                OR leg.released > redirect.id OR other.released > redirect.id)))
     ))
 ), losses AS MATERIALIZED (
   SELECT id, later_source, matched_source, CASE WHEN action = 'delete' THEN 0 ELSE entity_id END AS survivor,

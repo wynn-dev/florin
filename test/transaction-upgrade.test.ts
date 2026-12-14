@@ -411,6 +411,9 @@ test.each([
   "purchase after",
   "opening after",
   "opening after with earlier purchase match",
+  "opening after with later transfer",
+  "opening after with later transfer and third account",
+  "opening after with later transfer and unlink",
   "opening before",
 ])(
   "an opening balance's mirror can survive unlink only if already matched: %s",
@@ -418,7 +421,8 @@ test.each([
     const old = legacyLedger()
     const matchedBefore = scenario.endsWith("before")
     const source = scenario.startsWith("opening")
-    const earlier = scenario.endsWith("purchase match")
+    const laterTransfer = scenario.includes("later transfer")
+    const earlier = laterTransfer || scenario.endsWith("purchase match")
     const opening = matchedBefore ? 5000 : 200
     const match = `('${actor}', 'update', 'transaction', NULL, 'Matched', NULL)`
     const unlink =
@@ -441,10 +445,28 @@ test.each([
         ('person', 'update', 'transaction', 2, 'Transfer', 'Made a transfer to Current'),
         ${scenario === "mirror before" ? `${match}, ${unlink}` : `${unlink}, ${match}`};
     `)
+    const laterUnlink = scenario.endsWith("and unlink")
+    if (scenario.endsWith("third account") || laterUnlink)
+      old.exec(
+        `INSERT INTO accounts (name, type, currency, on_budget) VALUES ('Other', 'checking', 'EUR', 1)`
+      )
+    if (laterTransfer)
+      old.exec(`
+        UPDATE transactions SET transfer_id = 4 WHERE id = 1;
+        INSERT INTO transactions (account_id, date, amount, transfer_id) VALUES (2, '${date}', 100, 1);
+        INSERT INTO changes (actor, action, entity, entity_id, summary, detail) VALUES
+          ('person', 'update', 'transaction', 1, 'Transfer', 'Made a transfer to Savings');
+      `)
+    if (laterUnlink)
+      old.exec(`
+        UPDATE transactions SET transfer_id = NULL WHERE id IN (1, 4);
+        INSERT INTO changes (actor, action, entity, entity_id, summary, detail) VALUES
+          ('person', 'update', 'transaction', 1, 'Unlink', 'No longer a transfer');
+      `)
     old.close()
     expect(applyRows(actor, 1, [], null).removed).toBe(matchedBefore ? 0 : 1)
     expect(data.getAccount(1).balance).toBe(matchedBefore ? -5100 : -100)
-    expect(data.getAccount(2).balance).toBe(opening)
+    expect(data.getAccount(2).balance).toBe(opening + (laterTransfer ? 100 : 0))
   }
 )
 
