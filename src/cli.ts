@@ -25,6 +25,7 @@ Usage: florin <command>
   password              Set or reset the dashboard password
   setup-code            Print the code the first-run page asks for
   token <name>          Create an MCP access token; prints only the token
+  tern <action>         Manage Money access: list, approve CODE [name], revoke CODE
   service <action>      Manage the background service: install, uninstall, start, stop, status
   update                Install the newest release now (florin also does this daily)
 
@@ -38,6 +39,7 @@ const commands: Record<string, (args: string[]) => Promise<void> | void> = {
   password,
   "setup-code": setupCode,
   token: async (args) => (await import("./cli/token")).token(args),
+  tern: async (args) => (await import("./cli/tern")).tern(args),
   service: async (args) => (await import("./cli/service")).service(args),
   update: async (args) => (await import("./cli/update")).update(args),
   help: () => console.log(HELP),

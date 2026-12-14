@@ -147,7 +147,8 @@ when there is a newer one it downloads it, checks it against the release's
 version doesn't start within a minute, florin switches back to the version
 before, restarts that, and says why in Settings; it doesn't try that version
 again on its own. The version before is removed only once the new one runs.
-Your data in `~/.florin` is never touched.
+Your data stays in `~/.florin`. A new version may upgrade the database on
+first start; switching back to the previous version doesn't undo migrations.
 
 Settings › General shows the version you run, when florin last checked, how
 the last update went, an **Update now** button, and **Automatic updates**, a
@@ -165,7 +166,8 @@ get a version that can.
 
 Everything florin keeps is in one folder, `~/.florin` (or `FLORIN_HOME`):
 `florin.db` (the SQLite database), `config.json` (the password hash, the
-session secret and connector credentials, readable only by you) and, on macOS,
+session secret and connector credentials, readable only by you), `tern/`
+(local Money approvals and socket) and, on macOS,
 `logs/`. Back up that folder to back up florin; `config.json` holds your bank,
 IBKR and SnapTrade credentials, so keep the backup private.
 
@@ -366,14 +368,81 @@ without a rule naming the account, and applying the rules never unlinks.
 Manage them in Settings › Rules or with the MCP tools
 `list_rules`, `save_rules`, `delete_rules` and `apply_rules`.
 
+## Using Money in Tern
+
+Run the updated florin and Tern services on the same Mac or Linux computer,
+under the same OS user. Keep your existing florin home. No extra port,
+website, password sharing or MCP configuration is needed. The phone connects
+to Tern, not directly to florin.
+
+1. In Tern, open Money in the browser profile or paired phone you want to
+   use. Check the code on **that device**. It expires in five minutes.
+2. On the computer running florin, run `florin tern approve CODE` with the
+   matching code. Optionally add a name, e.g. `florin tern approve CODE "My phone"`.
+   This gives that client read **and write** access to the ledger. Don't
+   approve a code sent to you by someone else.
+3. Repeat once per browser profile or paired phone. Use Tern normally after
+   that. The grant survives service restarts; an open view doesn't. Reopen
+   Money and check the ledger before resubmitting an interrupted edit.
+
+Tern's Find opens the matching transaction, even if it's outside the newest
+page. It searches only the titles it can show: a manual payee, a category,
+“Transfer” or “Transaction”. It doesn't match notes, account names or imported
+payees. For the full ledger search, use Transactions inside Money. Here's an
+older entry in a sample budget, with a mail draft still open:
+
+![Editing the April 2009 Planning workshop transaction in Tern Money](docs/screenshots/tern-money.png)
+
+`florin tern list` shows codes, states and any names you gave the clients.
+`florin tern revoke CODE` removes a grant or cancels a pending code, even when
+the service is stopped. Neither command needs a network connection. For a
+custom home, set `FLORIN_HOME` for the commands as well as the services.
+Approvals live in `tern/links.db`, not in the ledger export. Don't restore
+old approvals from backup; to start with none, omit `tern/` when restoring
+the home with florin stopped.
+
+Money uses the same accounts, budgets, transactions, reports, subscriptions
+and Activity as florin. Use standalone florin for provider setup and sync,
+imports, exports, rule changes, access tokens and administration. The Tern
+service talks to `tern/service.sock` inside your florin home over a local
+Unix socket (`POST /tern/v1`). The home must belong to you and not be
+writable by others; `tern/` is private (0700). Keep the absolute socket path
+within 103 bytes. There's no network fallback. The standalone dashboard and
+`/mcp` keep their usual authentication, even without Tern.
+
+Update florin before Tern. An older or stopped florin can't supply Money.
+Rolling back the program doesn't roll back your data. Don't mix ledger
+writers from different releases or retry an old edit against a replacement
+record. Back up the home before changing versions. The [transaction identity
+upgrade](docs/transaction-identity.md) preserves existing entries and audit
+lines, but doesn't attach ambiguous history to a replacement transaction.
+
 ## Connecting an MCP client
 
 florin's MCP server lets agents read and work the whole budget: accounts,
 transactions (including bulk categorising, transfers, linking the two sides of
 a transfer and imports), budgets, categories, payees, rules, reports,
-investments, the change log, and syncing banks and IBKR. Every change an agent
-makes is recorded under its name. Start an agent with the `overview` tool. It
-is HTTP only: there is no stdio mode and no `florin mcp` command.
+investments, subscriptions, the change log, and syncing linked banks, IBKR
+and SnapTrade. Start with `overview`. This is a finance-only server, not a way
+to access mail, calendars or cross-app search. It is HTTP only: there is no
+stdio mode and no `florin mcp` command.
+
+- `get_report` returns compact rows as before. `get_dashboard_report` adds
+  account selection, comparisons, net-worth breakdowns and `spending_by_day`.
+  To inspect the entries behind a figure, use `search_transactions` with
+  `scope`, `accountIds` and `categoryIds`. Use `transactionId` to check the
+  exact entry before editing with `update_transactions`.
+- `get_subscriptions` lists tracked and stopped plans, renewals, totals by
+  currency and possible recurring bills. Ask before adding a plan with
+  `create_subscription` (`confirmed: true`; include `suggestionKey` for a
+  reviewed suggestion). `dismiss_subscription_suggestion` hides or restores
+  a suggestion. `update_subscription` edits a plan or stops (`active: false`)
+  and restores (`active: true`) tracking. **Tracking is local:** it never
+  creates a payment, changes a transaction or cancels a provider subscription.
+- `sync_snaptrade` refreshes only accounts already linked in Settings. Check
+  `lastError` overall and per account, then use `get_investments` for holdings
+  and value history. Syncs are recorded under the connector, not the client.
+  There are no tools for linking accounts, setting keys or trading.
 
 The MCP is served over streamable HTTP by the running florin, at its public
 address (set in Settings) plus `/mcp`: `http://127.0.0.1:4680/mcp` locally, or
@@ -382,7 +451,7 @@ token in Settings › Connections › MCP (or in the last first-run step; it is
 shown once, with the client config filled in). An agent on the same machine can
 make its own with `florin token <name>`, which prints only the token (so
 `florin token Assistant > token.txt` works) and lists it in Settings like the
-others. Changes are recorded as `mcp:<token name>`; deleting the token cuts the
+others. Direct edits are recorded as `mcp:<token name>`; deleting the token cuts the
 client off. Give your client the URL and the token as a bearer header, e.g. in
 Claude Code's `.mcp.json`:
 
@@ -490,8 +559,9 @@ using exchange rates against the euro, as the ECB publishes them.
 ### The build
 
 `pnpm build` writes a self-contained `.output/`: `cli.mjs` (the `florin`
-command), `server/` (the app server, dependencies included) and `public/` (the
-dashboard's static files). Run it with `node .output/cli.mjs start`; it needs
+command), `server/` (the app server, dependencies included), `money.html`
+(the isolated Money interface delivered only through the private service)
+and `public/` (the dashboard's static files). Run it with `node .output/cli.mjs start`; it needs
 nothing else installed.
 
 ### Releases

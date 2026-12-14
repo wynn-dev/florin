@@ -13,6 +13,7 @@ import type { Account } from "@/shared/types"
 import { useAccountSearch } from "./search"
 import { Money } from "@/components/money"
 import { queries } from "@/lib/api"
+import { embedded } from "@/lib/platform"
 import { formatDate } from "@/lib/format"
 import { TransactionsTable } from "@/components/transactions/transactions-table"
 import { Page } from "@/components/page"
@@ -53,19 +54,20 @@ export function AccountPage({ id }: { id: number }) {
         {(data) => (
           <>
             <AccountDetail account={data} onImport={openImport} />
-            {data.type === "investment" ? (
-              <ImportSchwabDialog
-                open={importing}
-                onOpenChange={setImporting}
-                account={data}
-              />
-            ) : (
-              <ImportCsvDialog
-                open={importing}
-                onOpenChange={setImporting}
-                accountId={id}
-              />
-            )}
+            {!embedded &&
+              (data.type === "investment" ? (
+                <ImportSchwabDialog
+                  open={importing}
+                  onOpenChange={setImporting}
+                  account={data}
+                />
+              ) : (
+                <ImportCsvDialog
+                  open={importing}
+                  onOpenChange={setImporting}
+                  accountId={id}
+                />
+              ))}
           </>
         )}
       </QueryState>
@@ -181,16 +183,22 @@ function AccountDetail({
               </p>
             )}
             <div className="flex flex-wrap items-center gap-x-3">
-              <ConnectionLine account={account} />
-              {!provider && (!investment || currency === "USD") && (
-                <Button
-                  variant="link"
-                  className="p-0 text-foreground underline underline-offset-4"
-                  onClick={onImport}
-                >
-                  {investment ? "Import Schwab files" : "Import CSV"}
-                </Button>
+              {embedded ? (
+                provider && <span>Manage sync in standalone Florin</span>
+              ) : (
+                <ConnectionLine account={account} />
               )}
+              {!embedded &&
+                !provider &&
+                (!investment || currency === "USD") && (
+                  <Button
+                    variant="link"
+                    className="p-0 text-foreground underline underline-offset-4"
+                    onClick={onImport}
+                  >
+                    {investment ? "Import Schwab files" : "Import CSV"}
+                  </Button>
+                )}
             </div>
           </div>
           <QueryState

@@ -2,6 +2,7 @@ import { useState } from "react"
 import { FileUpIcon, PlusIcon } from "lucide-react"
 import { createFileRoute } from "@tanstack/react-router"
 import { queries } from "@/lib/api"
+import { embedded } from "@/lib/platform"
 import { useCommand } from "@/lib/commands"
 import { Page } from "@/components/page"
 import { ImportCsvDialog } from "@/components/transactions/import-csv-dialog"
@@ -38,16 +39,18 @@ function Transactions() {
       width="wide"
       actions={
         <>
-          <Button
-            variant="ghost"
-            size="sm"
-            className="max-md:size-9"
-            aria-label="Import CSV"
-            onClick={() => setImporting(true)}
-          >
-            <FileUpIcon className="md:hidden" />
-            <span className="hidden md:inline">Import CSV</span>
-          </Button>
+          {!embedded && (
+            <Button
+              variant="ghost"
+              size="sm"
+              className="max-md:size-9"
+              aria-label="Import CSV"
+              onClick={() => setImporting(true)}
+            >
+              <FileUpIcon className="md:hidden" />
+              <span className="hidden md:inline">Import CSV</span>
+            </Button>
+          )}
           <Button
             size="sm"
             aria-label="New transaction"
@@ -77,11 +80,13 @@ function Transactions() {
         onOpenChange={setAdding}
         defaultAccountId={search.accountId}
       />
-      <ImportCsvDialog
-        open={importing}
-        onOpenChange={setImporting}
-        accountId={search.accountId}
-      />
+      {!embedded && (
+        <ImportCsvDialog
+          open={importing}
+          onOpenChange={setImporting}
+          accountId={search.accountId}
+        />
+      )}
     </Page>
   )
 }

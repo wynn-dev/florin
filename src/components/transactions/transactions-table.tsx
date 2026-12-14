@@ -4,6 +4,7 @@ import { Link } from "@tanstack/react-router"
 import { useWindowVirtualizer } from "@tanstack/react-virtual"
 import { MoreHorizontalIcon, XIcon, ArrowRightIcon } from "lucide-react"
 import { toast } from "sonner"
+import { embedded } from "@/lib/platform"
 import { cn } from "@/lib/utils"
 import { queries } from "@/lib/api"
 import {
@@ -185,7 +186,9 @@ export function TransactionsTable({
     ...queries.transactions({ ...filter, transactionId: linkedId, limit: 1 }),
     enabled: needsLookup,
   })
-  const pinned = needsLookup ? lookup.data?.items[0] : undefined
+  const pinned = needsLookup
+    ? lookup.data?.items.find((row) => row.id === linkedId)
+    : undefined
   const target = loaded ?? pinned
   const waiting =
     !list.data ||
@@ -267,15 +270,17 @@ export function TransactionsTable({
         {accounts.size > 0 && (
           <>
             <Button onClick={add}>Add one</Button>
-            <Button variant="outline" onClick={importCsv}>
-              Import CSV
-            </Button>
+            {!embedded && (
+              <Button variant="outline" onClick={importCsv}>
+                Import CSV
+              </Button>
+            )}
           </>
         )}
         {accountId === undefined && (
           <Button variant="outline" asChild>
             <Link to="/accounts">
-              {accounts.size ? "Connect a bank" : "Add an account"}
+              {accounts.size && !embedded ? "Connect a bank" : "Add an account"}
             </Link>
           </Button>
         )}
@@ -523,7 +528,7 @@ export function TransactionsTable({
           defaultAccountId={scopedTo}
         />
       )}
-      {!onImport && (
+      {!embedded && !onImport && (
         <ImportCsvDialog
           open={importing}
           onOpenChange={setImporting}

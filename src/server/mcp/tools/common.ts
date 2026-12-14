@@ -74,7 +74,7 @@ export function compactTransaction(
     account: t.accountName,
     amount: t.amount,
     currency: currencies.get(t.accountId),
-    ...(t.payeeName ? { payee: t.payeeName } : {}),
+    ...(t.payeeName ? { payee: t.payeeName, payeeId: t.payeeId } : {}),
     ...(t.importedPayee && t.importedPayee !== t.payeeName
       ? { bankText: t.importedPayee }
       : {}),
@@ -86,6 +86,8 @@ export function compactTransaction(
           transferId: t.transferId,
           transferAccountId: t.transferAccountId,
           transferAccount: t.transferAccountName,
+          transferAmount: t.transferAmount,
+          transferCurrency: currencies.get(t.transferAccountId!),
         }
       : {}),
     ...(t.notes ? { notes: t.notes } : {}),

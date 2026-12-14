@@ -3,7 +3,19 @@
 // lines one data-layer call writes share a batch (so do the lines of a sync
 // or import run wrapped in inBatch); Activity shows one entry per batch.
 import { AsyncLocalStorage } from "node:async_hooks"
-import { and, asc, desc, eq, gte, inArray, lt, or, sql } from "drizzle-orm"
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  gt,
+  gte,
+  inArray,
+  lt,
+  ne,
+  or,
+  sql,
+} from "drizzle-orm"
 import { db, schema } from "../db"
 import { minorDigits } from "./fx"
 import { InvalidInput, NotFound } from "./validate"
@@ -199,45 +211,53 @@ export function getActivityEntry(id: number): ActivityEntry {
   return entry
 }
 
+export function liveTransactionChange() {
+  return and(
+    eq(changes.entity, "transaction"),
+    ne(changes.action, "delete"),
+    eq(changes.entityId, transactions.id),
+    gt(changes.id, transactions.historyAfter)
+  )
+}
+
+export function liveTransactionChangeIds(items: Change[]) {
+  const ids = items
+    .filter((item) => item.entity === "transaction")
+    .map((item) => item.id)
+  if (!ids.length) return new Set<number>()
+  return new Set(
+    db()
+      .select({ id: changes.id })
+      .from(changes)
+      .innerJoin(transactions, liveTransactionChange())
+      .where(inArray(changes.id, ids))
+      .all()
+      .map((row) => row.id)
+  )
+}
+
 function entries(batches: number[]): ActivityEntry[] {
   if (!batches.length) return []
   const rows = db()
-    .select()
+    .select({ change: changes, liveId: transactions.id })
     .from(changes)
+    .leftJoin(transactions, liveTransactionChange())
     .where(inArray(changes.batch, batches))
     .orderBy(asc(changes.id))
-    .all() as Change[]
-  const existing = new Map(
-    db()
-      .select({
-        batch: changes.batch,
-        n: sql<number>`count(distinct ${transactions.id})`,
-      })
-      .from(changes)
-      .innerJoin(transactions, eq(transactions.id, changes.entityId))
-      .where(
-        and(
-          inArray(changes.batch, batches),
-          eq(changes.entity, "transaction"),
-          sql`${changes.action} <> 'delete'`
-        )
-      )
-      .groupBy(changes.batch)
-      .all()
-      .map((r) => [r.batch!, r.n])
-  )
-  const byBatch = new Map<number, Change[]>()
-  for (const row of rows) {
+    .all()
+  const byBatch = new Map<number, (Change & { liveId: number | null })[]>()
+  for (const { change, liveId } of rows) {
+    const row = change as Change
     const list = byBatch.get(row.batch) ?? []
-    list.push(row)
+    list.push({ ...row, liveId })
     byBatch.set(row.batch, list)
   }
   return batches.flatMap((batch) => {
     const list = byBatch.get(batch)
     if (!list) return []
-    const lines = list
-      .filter((c) => !(c.entity === "transaction" && c.action !== "delete"))
-      .map((c) => c.summary)
+    const lines = list.filter((c) => c.liveId === null).map((c) => c.summary)
+    const existing = new Set(list.map((c) => c.liveId))
+    existing.delete(null)
     return [
       {
         id: batch,
@@ -246,7 +266,7 @@ function entries(batches: number[]): ActivityEntry[] {
         kind: kindOf(list[0].entity),
         summary: entrySummary(list),
         count: list.length,
-        transactions: existing.get(batch) ?? 0,
+        transactions: existing.size,
         lines: lines.slice(0, 10),
         lineCount: lines.length,
       },
@@ -357,16 +377,16 @@ export function transactionHistory(id: number): HistoryLine[] {
     .from(transactions)
     .where(eq(transactions.id, id))
     .get()
-  const ids = leg?.transferId ? [id, leg.transferId] : [id]
+  if (!leg) return []
+  const ids = leg.transferId ? [id, leg.transferId] : [id]
   return db()
-    .select()
+    .select({ change: changes })
     .from(changes)
-    .where(
-      and(eq(changes.entity, "transaction"), inArray(changes.entityId, ids))
-    )
+    .innerJoin(transactions, liveTransactionChange())
+    .where(inArray(changes.entityId, ids))
     .orderBy(asc(changes.id))
     .all()
-    .map((c) => ({
+    .map(({ change: c }) => ({
       id: c.id,
       batch: c.batch ?? c.id,
       at: c.at,

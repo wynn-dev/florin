@@ -21,6 +21,7 @@ import {
   getTransaction,
   importTransactions,
   inBatch,
+  liveTransactionChange,
   logChange,
   releaseLeg,
 } from "../data"
@@ -262,24 +263,104 @@ const daysApart = (a: string, b: string) =>
 /** Ids florin gives bank rows; any other row (typed in, or from a CSV) has no bank id yet. */
 const BANK_ID = /^(er|h|pend|eb):/
 
-/** Whether the row was typed in or imported (its first log line isn't a bank sync's). */
-function addedByPerson(
+const pendingDate = sql<string>`coalesce(${transactions.pendingBankDate}, ${transactions.date})`
+
+type LedgerRow = typeof transactions.$inferSelect
+type Choices = { row: LedgerRow; bankDate: string; candidates: Row[] }
+
+const exactBankMatch = (row: LedgerRow, candidate: Row) =>
+  candidate.amount === (row.pendingBankAmount ?? row.amount) &&
+  candidate.payee.toLowerCase() === (row.importedPayee?.toLowerCase() ?? "")
+
+function assignRows(entries: Choices[], competing = new Set<Row>()) {
+  type Match = { row: LedgerRow; candidate: Row; score: bigint }
+  type Path = { gain: bigint; last?: Match; previous?: Path }
+  const choices = new Map<LedgerRow, Match[]>()
+  const owners = new Map<Row, Match>()
+  const named = BigInt(7 * entries.length + 1)
+  const matched = named * named
+  const bankDateWeight = matched * named
+  const bankMemoWeight = bankDateWeight * named
+  const exact = bankMemoWeight * named
+  for (const { row, bankDate, candidates } of entries) {
+    if (!candidates.length) continue
+    choices.set(
+      row,
+      candidates.map((candidate) => {
+        const distance = BigInt(daysApart(bankDate, candidate.date))
+        const sameMemo = row.notes !== "" && row.notes === candidate.notes
+        let score = matched - distance
+        if (sameMemo) score += named
+        if (
+          candidate.importedId.startsWith("h:") &&
+          row.importedId === `pend:${candidate.importedId.slice(2)}`
+        )
+          score += exact * named
+        const bankMatch = BANK_ID.test(row.importedId ?? "")
+          ? (candidate.status !== "pending" ||
+              row.transferId ||
+              row.pendingBankDate) &&
+            exactBankMatch(row, candidate)
+          : row.transferId && sameMemo && competing.has(candidate)
+        if (bankMatch) {
+          score += exact - distance * bankDateWeight
+          if (sameMemo) score += bankMemoWeight
+        }
+        return { row, candidate, score }
+      })
+    )
+    let best: Path = { gain: 0n }
+    const paths = new Map<LedgerRow, Path>([[row, best]])
+    const queue = new Set([row])
+    for (const current of queue) {
+      queue.delete(current)
+      const previous = paths.get(current)!
+      for (const last of choices.get(current)!) {
+        const owner = owners.get(last.candidate)
+        if (owner?.row === current) continue
+        const gain = previous.gain + last.score - (owner?.score ?? 0n)
+        const path = { gain, last, previous }
+        if (gain > best.gain) best = path
+        if (!owner) continue
+        const prior = paths.get(owner.row)
+        if (prior && prior.gain >= gain) continue
+        paths.set(owner.row, path)
+        queue.add(owner.row)
+      }
+    }
+    while (best.last) {
+      owners.set(best.last.candidate, best.last)
+      best = best.previous!
+    }
+  }
+  return new Map(
+    [...owners].map(([candidate, match]) => [candidate, match.row])
+  )
+}
+
+function pendingBankRows(accountId: number) {
+  return and(
+    eq(transactions.accountId, accountId),
+    eq(transactions.status, "pending"),
+    sql`(${transactions.importedId} like 'er:%' or ${transactions.importedId} like 'pend:%')`
+  )
+}
+
+function holdOrigin(
   tx: Pick<ReturnType<typeof db>, "select">,
-  id: number
-): boolean {
-  const first = tx
+  row: typeof transactions.$inferSelect
+) {
+  if (row.statusBeforeMatch) return "manual"
+  if (row.legacyHoldOrigin) return row.legacyHoldOrigin
+  const creator = tx
     .select({ actor: changes.actor })
     .from(changes)
-    .where(
-      and(
-        eq(changes.entity, "transaction"),
-        eq(changes.entityId, id),
-        eq(changes.action, "create")
-      )
-    )
+    .innerJoin(transactions, liveTransactionChange())
+    .where(and(eq(changes.entityId, row.id), eq(changes.action, "create")))
     .orderBy(changes.id)
-    .get()
-  return !!first && !first.actor.startsWith("bank-sync")
+    .get()?.actor
+  if (!creator) return "unknown"
+  return creator.startsWith("bank-sync") ? "bank" : "manual"
 }
 
 /**
@@ -287,7 +368,7 @@ function addedByPerson(
  * - a pending row the bank books under the same id turns booked in place;
  * - a pending row the bank no longer reports as pending becomes the nearest
  *   booked row new in this fetch (same sign, date within 7 days, same payee
- *   text or an amount within 20%), keeping its category and notes and taking
+ *   text or an amount within 20%, exact for transfers), keeping its category and notes and taking
  *   the booked amount; with no such row it is deleted, unless it was typed
  *   in (and only matched to the bank's pending row): that one is unmatched
  *   and stays, the person's;
@@ -314,6 +395,9 @@ export function applyRows(
         .map((r) => r.id)
     )
     const live = rows.filter((r) => !r.cancelled && !deleted.has(r.importedId))
+    const cancelled = new Set(
+      rows.filter((r) => r.cancelled).map((r) => r.importedId)
+    )
     const ids = live.map((r) => r.importedId)
     const known = new Map<string, typeof transactions.$inferSelect>()
     for (let i = 0; i < ids.length; i += 500) {
@@ -332,6 +416,29 @@ export function applyRows(
     let removed = 0
     let matched = 0
     let unmatched = 0
+    function mirrorBooking(
+      row: typeof transactions.$inferSelect,
+      amount: number
+    ) {
+      if (!row.transferId || row.transferId <= row.id || row.amount === amount)
+        return
+      const source = getTransaction(row.id, tx)
+      if (
+        source.transferKept ||
+        !source.transferAccountId ||
+        getAccount(source.transferAccountId).currency !== account.currency
+      )
+        return
+      tx.update(transactions)
+        .set({ amount: -amount })
+        .where(
+          and(
+            eq(transactions.id, row.transferId),
+            eq(transactions.transferId, row.id)
+          )
+        )
+        .run()
+    }
     const settled = new Set<number>()
     let fresh: Row[] = []
     for (const row of live) {
@@ -344,13 +451,40 @@ export function applyRows(
       if (existing.status !== "pending") continue
       settled.add(existing.id)
       if (
+        existing.statusBeforeMatch &&
+        (existing.transferId || existing.pendingBankDate) &&
+        row.status === "pending"
+      ) {
+        if (
+          existing.pendingBankDate !== row.date ||
+          existing.pendingBankAmount !== row.amount ||
+          existing.importedPayee !== (row.payee || null)
+        )
+          tx.update(transactions)
+            .set({
+              pendingBankDate: row.date,
+              pendingBankAmount: row.amount,
+              importedPayee: row.payee || null,
+            })
+            .where(eq(transactions.id, existing.id))
+            .run()
+        continue
+      }
+      if (
         row.status !== "pending" ||
         existing.amount !== row.amount ||
         existing.date !== row.date
       ) {
+        mirrorBooking(existing, row.amount)
         tx.update(transactions)
           .set({
             status: row.status,
+            legacyHoldOrigin:
+              row.status === "pending" ? existing.legacyHoldOrigin : null,
+            statusBeforeMatch:
+              row.status === "pending" ? existing.statusBeforeMatch : null,
+            pendingBankDate: null,
+            pendingBankAmount: null,
             amount: row.amount,
             date: row.date,
             bookedDate: row.bookedDate ?? null,
@@ -363,36 +497,120 @@ export function applyRows(
 
     // Pending rows the bank no longer reports as pending.
     const pending = tx
-      .select()
+      .select({ row: transactions, bankDate: pendingDate })
       .from(transactions)
-      .where(
-        and(
-          eq(transactions.accountId, accountId),
-          eq(transactions.status, "pending"),
-          sql`(${transactions.importedId} like 'er:%' or ${transactions.importedId} like 'pend:%')`
-        )
-      )
+      .where(pendingBankRows(accountId))
+      .orderBy(transactions.id)
       .all()
-    for (const p of pending) {
-      if (settled.has(p.id) || (from && p.date < from)) continue
-      const payee = p.importedPayee?.toLowerCase() ?? ""
-      const booked = fresh
-        .filter(
-          (r) =>
-            r.status === "cleared" &&
-            Math.sign(r.amount) === Math.sign(p.amount) &&
-            daysApart(r.date, p.date) <= 7 &&
-            ((payee !== "" && r.payee.toLowerCase() === payee) ||
-              Math.abs(r.amount - p.amount) <= Math.abs(p.amount) * 0.2)
+      .filter(
+        ({ row, bankDate }) =>
+          !settled.has(row.id) && (!from || bankDate >= from)
+      )
+    function candidatesFor({ row, bankDate }: (typeof pending)[number]) {
+      const transfer = row.pendingBankDate || row.transferId
+      const manual = !transfer && holdOrigin(tx, row) === "manual"
+      const bankAmount = row.pendingBankAmount ?? row.amount
+      const payee = row.importedPayee?.toLowerCase() ?? ""
+      return fresh
+        .filter((r) =>
+          r.status === "pending"
+            ? (transfer ? r.payee.toLowerCase() === payee : manual) &&
+              r.amount === bankAmount &&
+              daysApart(r.date, bankDate) <= 3
+            : Math.sign(r.amount) === Math.sign(bankAmount) &&
+              daysApart(r.date, bankDate) <= 7 &&
+              ((payee !== "" && r.payee.toLowerCase() === payee) ||
+                (transfer
+                  ? r.amount === bankAmount
+                  : Math.abs(r.amount - bankAmount) <=
+                    Math.abs(bankAmount) * 0.2))
         )
         .sort(
-          (a, b) => daysApart(a.date, p.date) - daysApart(b.date, p.date)
-        )[0]
+          (a, b) =>
+            daysApart(a.date, bankDate) - daysApart(b.date, bankDate) ||
+            Number(b.status === "pending") - Number(a.status === "pending") ||
+            Number(b.notes === row.notes) - Number(a.notes === row.notes) ||
+            a.importedId.localeCompare(b.importedId)
+        )
+    }
+    function unlinkedChoices(): Choices[] {
+      if (!fresh.length) return []
+      const dates = fresh.map((r) => r.date).sort()
+      const byReference = [...fresh].sort((a, b) =>
+        a.importedId.localeCompare(b.importedId)
+      )
+      return tx
+        .select()
+        .from(transactions)
+        .where(
+          and(
+            eq(transactions.accountId, accountId),
+            sql`${transactions.date} between ${addDays(dates[0], -3)} and ${addDays(dates.at(-1)!, 3)}`
+          )
+        )
+        .orderBy(transactions.id)
+        .all()
+        .filter((row) => !BANK_ID.test(row.importedId ?? ""))
+        .map((row) => ({
+          row,
+          bankDate: row.date,
+          candidates: byReference.filter(
+            (candidate) =>
+              candidate.amount === row.amount &&
+              daysApart(candidate.date, row.date) <= 3
+          ),
+        }))
+    }
+    const holds = pending
+      .filter(({ row }) => !cancelled.has(row.importedId!))
+      .map((entry) => ({ ...entry, candidates: candidatesFor(entry) }))
+    const competing = new Set(
+      holds.flatMap(({ row, candidates }) =>
+        row.transferId || row.pendingBankDate ? candidates : []
+      )
+    )
+    for (const { row, candidates } of holds) {
+      if (row.transferId || row.pendingBankDate) continue
+      for (const candidate of candidates)
+        if (candidate.status !== "pending" && exactBankMatch(row, candidate))
+          competing.delete(candidate)
+    }
+    const assigned = assignRows([...holds, ...unlinkedChoices()], competing)
+    const replacements = new Map<number, Row>()
+    const matches = new Map<Row, LedgerRow>()
+    for (const [candidate, row] of assigned) {
+      if (BANK_ID.test(row.importedId ?? ""))
+        replacements.set(row.id, candidate)
+      else matches.set(candidate, row)
+    }
+    fresh = fresh.filter((row) => !assigned.has(row))
+    for (const { row: p } of pending) {
+      const replacement = replacements.get(p.id)
+      if (replacement?.status === "pending") {
+        const provisional = p.pendingBankDate || p.transferId
+        tx.update(transactions)
+          .set({
+            importedId: replacement.importedId,
+            importedPayee: replacement.payee || null,
+            pendingBankDate: provisional ? replacement.date : null,
+            pendingBankAmount: provisional ? replacement.amount : null,
+          })
+          .where(eq(transactions.id, p.id))
+          .run()
+        if (provisional) updated++
+        else matched++
+        continue
+      }
+      const booked = replacement
       if (booked) {
-        fresh = fresh.filter((r) => r !== booked)
+        mirrorBooking(p, booked.amount)
         tx.update(transactions)
           .set({
             importedId: booked.importedId,
+            legacyHoldOrigin: null,
+            statusBeforeMatch: null,
+            pendingBankDate: null,
+            pendingBankAmount: null,
             status: "cleared",
             amount: booked.amount,
             date: booked.date,
@@ -402,13 +620,21 @@ export function applyRows(
           .where(eq(transactions.id, p.id))
           .run()
         updated++
-      } else if (addedByPerson(tx, p.id)) {
+        continue
+      }
+      const origin = holdOrigin(tx, p)
+      if (origin === "unknown") continue
+      if (origin === "manual") {
         tx.update(transactions)
           .set({
+            legacyHoldOrigin: null,
+            statusBeforeMatch: null,
+            pendingBankDate: null,
+            pendingBankAmount: null,
             importedId: null,
             importedPayee: null,
             bookedDate: null,
-            status: "cleared",
+            status: p.statusBeforeMatch ?? "cleared",
           })
           .where(eq(transactions.id, p.id))
           .run()
@@ -422,45 +648,22 @@ export function applyRows(
     }
 
     // Rows already in the account without a bank id (typed in, or from a CSV).
-    if (fresh.length) {
-      const dates = fresh.map((r) => r.date).sort()
-      const unlinked = tx
-        .select()
-        .from(transactions)
-        .where(
-          and(
-            eq(transactions.accountId, accountId),
-            sql`${transactions.date} between ${addDays(dates[0], -3)} and ${addDays(dates.at(-1)!, 3)}`
-          )
-        )
-        .all()
-        .filter((t) => !t.importedId || !BANK_ID.test(t.importedId))
-      const claimed = new Set<number>()
-      fresh = fresh.filter((row) => {
-        const m = unlinked
-          .filter(
-            (t) =>
-              !claimed.has(t.id) &&
-              t.amount === row.amount &&
-              daysApart(t.date, row.date) <= 3
-          )
-          .sort(
-            (a, b) => daysApart(a.date, row.date) - daysApart(b.date, row.date)
-          )[0]
-        if (!m) return true
-        claimed.add(m.id)
-        tx.update(transactions)
-          .set({
-            importedId: row.importedId,
-            importedPayee: row.payee || null,
-            bookedDate: row.bookedDate ?? null,
-            status: row.status,
-          })
-          .where(eq(transactions.id, m.id))
-          .run()
-        matched++
-        return false
-      })
+    for (const [row, m] of matches) {
+      const provisional = m.transferId && row.status === "pending"
+      tx.update(transactions)
+        .set({
+          importedId: row.importedId,
+          legacyHoldOrigin: null,
+          statusBeforeMatch: row.status === "pending" ? m.status : null,
+          pendingBankDate: provisional ? row.date : null,
+          pendingBankAmount: provisional ? row.amount : null,
+          importedPayee: row.payee || null,
+          bookedDate: row.bookedDate ?? null,
+          status: row.status,
+        })
+        .where(eq(transactions.id, m.id))
+        .run()
+      matched++
     }
 
     const plural = (n: number) => `${n} transaction${n === 1 ? "" : "s"}`
@@ -548,15 +751,9 @@ async function syncAccount(
   // Later syncs start a little before the last booked day, and no later than
   // the oldest pending row, so the bank's answer covers every one of them.
   const oldestPending = db()
-    .select({ date: sql<string | null>`min(${transactions.date})` })
+    .select({ date: sql<string | null>`min(${pendingDate})` })
     .from(transactions)
-    .where(
-      and(
-        eq(transactions.accountId, acc.accountId),
-        eq(transactions.status, "pending"),
-        sql`(${transactions.importedId} like 'er:%' or ${transactions.importedId} like 'pend:%')`
-      )
-    )
+    .where(pendingBankRows(acc.accountId))
     .get()?.date
   const start = acc.lastSyncedAt
     ? [

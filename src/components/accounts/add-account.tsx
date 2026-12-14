@@ -9,6 +9,7 @@ import { ConnectSnapTradeDialog } from "@/components/connections/snaptrade/conne
 import { useSnapTradeStatus } from "@/components/connections/snaptrade/use-snaptrade"
 import { QueryState, SkeletonRows } from "@/components/states"
 import { ConnectBankDialog } from "@/components/connections/enable-banking/connect-bank-dialog"
+import { embedded } from "@/lib/platform"
 import { ConnectIbkrDialog } from "@/components/connections/ibkr/connect-ibkr-dialog"
 import { formatAmountInput, parseAmount } from "@/lib/format"
 import { Button } from "@/components/ui/button"
@@ -97,18 +98,22 @@ export function AddAccountDialog({
   const close = (open: boolean) => {
     if (!open) onStepChange(null)
   }
-  const manual = step === "manual" || step === "schwab"
-  if (step === "snaptrade") return <AddBrokerage onOpenChange={close} />
+  const manual = embedded || step === "manual" || step === "schwab"
+  if (!embedded && step === "snaptrade")
+    return <AddBrokerage onOpenChange={close} />
   return (
     <>
-      <Dialog open={step === "choose" || manual} onOpenChange={close}>
+      <Dialog
+        open={embedded ? step !== null : step === "choose" || manual}
+        onOpenChange={close}
+      >
         <DialogContent
           className="max-h-[90dvh] overflow-y-auto sm:max-w-md"
           aria-describedby={undefined}
         >
           <DialogHeader>
             <DialogTitle>
-              {step === "schwab"
+              {!embedded && step === "schwab"
                 ? "Add a Schwab file account"
                 : manual
                   ? "Add manually"
@@ -117,9 +122,9 @@ export function AddAccountDialog({
           </DialogHeader>
           {manual ? (
             <ManualForm
-              schwab={step === "schwab"}
+              schwab={!embedded && step === "schwab"}
               onDone={() => onStepChange(null)}
-              onBack={() => onStepChange("choose")}
+              onBack={() => onStepChange(embedded ? null : "choose")}
             />
           ) : (
             <div className="divide-y">
@@ -171,8 +176,12 @@ export function AddAccountDialog({
           )}
         </DialogContent>
       </Dialog>
-      <ConnectBankDialog open={step === "bank"} onOpenChange={close} />
-      <ConnectIbkrDialog open={step === "ibkr"} onOpenChange={close} />
+      {!embedded && (
+        <ConnectBankDialog open={step === "bank"} onOpenChange={close} />
+      )}
+      {!embedded && (
+        <ConnectIbkrDialog open={step === "ibkr"} onOpenChange={close} />
+      )}
     </>
   )
 }
@@ -405,7 +414,7 @@ function AccountForm({
       </FieldGroup>
       <DialogFooter>
         <Button type="button" variant="ghost" onClick={onBack}>
-          Back
+          {embedded ? "Cancel" : "Back"}
         </Button>
         <form.Subscribe selector={(s) => s.isSubmitting}>
           {(submitting) => (

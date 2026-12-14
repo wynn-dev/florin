@@ -8,6 +8,7 @@ import type { Account } from "@/shared/types"
 import type { BankLink } from "@/shared/enablebanking"
 import type { IbkrStatus } from "@/shared/ibkr"
 import { snaptradeAccountState } from "./presentation"
+import { snaptradeRecovery } from "@/components/connections/recovery"
 import { cn } from "@/lib/utils"
 import { formatDate, formatDateTime, formatRelative } from "@/lib/format"
 import {
@@ -135,6 +136,7 @@ function SnapTradeLine({
   const sync = useSyncSnapTrade()
   const running = sync.isPending || status?.running
   const { lastSyncAt, lastError } = snaptradeAccountState(status, accountId)
+  const canSync = !lastError || snaptradeRecovery(lastError).kind === "retry"
   return (
     <p
       className={cn(
@@ -173,7 +175,7 @@ function SnapTradeLine({
           </span>
         </>
       )}
-      {status?.configured && (
+      {status?.configured && canSync && (
         <>
           <span aria-hidden>·</span>
           {running ? (

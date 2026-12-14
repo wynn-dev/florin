@@ -21,6 +21,7 @@ import type { FakeSnapTrade } from "./fake-snaptrade"
 import * as data from "@/server/data"
 import { configPath } from "@/server/config"
 import { db, schema } from "@/server/db"
+import { getJob } from "@/server/jobs"
 import { importSchwabFiles } from "@/server/schwab"
 import { setSecret } from "@/server/secrets"
 import {
@@ -137,6 +138,24 @@ describe("the SnapTrade connector", () => {
     ).rejects.toThrow("SnapTrade has no such account")
     expect(getSnapTradeStatus().keys.set).toBe(false)
     data.deleteAccount("person", eur)
+  })
+
+  test("a failed first link never inherits a successful unconfigured job", async () => {
+    await syncSnapTradeNow()
+    expect(getJob(SNAPTRADE_JOB).lastSuccessAt).not.toBeNull()
+    fake.disabled = true
+    const status = await connectSnapTrade("person", {
+      ...keys,
+      snaptradeAccountId: FAKE_ACCOUNT,
+      accountId: null,
+    })
+    expect(status.accounts[0].lastError).toMatch(/broken/)
+    expect(status.accounts[0].lastSyncAt).toBeNull()
+    expect(status.lastSyncAt).toBeNull()
+    fake.failWith = 503
+    expect((await syncSnapTradeNow()).accounts[0].lastSyncAt).toBeNull()
+    disconnectSnapTrade("person")
+    data.deleteAccount("person", status.accounts[0].id)
   })
 
   test("connects into a new account and syncs holdings, value and transactions", async () => {
@@ -851,6 +870,34 @@ describe("the SnapTrade connector", () => {
     disconnectSnapTrade("person")
     data.deleteAccount("person", tasty)
     data.deleteAccount("person", bank)
+  })
+
+  test("linking before the first post-upgrade sync carries success to the legacy account only", async () => {
+    const original = await connectSnapTrade("person", {
+      ...keys,
+      snaptradeAccountId: FAKE_ACCOUNT,
+      accountId: null,
+    })
+    const prior = getJob(SNAPTRADE_JOB).lastSuccessAt
+    expect(prior).not.toBeNull()
+    db()
+      .delete(schema.settings)
+      .where(eq(schema.settings.key, "snaptrade.state"))
+      .run()
+    fake.disabled = true
+    fake.tastytradeDisabled = true
+    const status = await connectSnapTrade("person", {
+      snaptradeAccountId: FAKE_TASTYTRADE_ACCOUNT,
+      accountId: null,
+    })
+    expect(status.accounts[0].id).toBe(original.accounts[0].id)
+    expect(status.accounts.map((account) => account.lastSyncAt)).toEqual([
+      prior,
+      null,
+    ])
+    disconnectSnapTrade("person")
+    for (const account of status.accounts)
+      data.deleteAccount("person", account.id)
   })
 
   test("an existing single-Schwab setup survives the upgrade with no action and nothing re-imported", async () => {

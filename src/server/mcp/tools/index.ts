@@ -18,6 +18,13 @@ import { listBankLinksTool, syncBanks } from "./banks"
 import { ibkrPull, ibkrStatus } from "./ibkr"
 import { overview } from "./overview"
 import { importSchwabFilesTool } from "./schwab"
+import { syncSnapTradeTool } from "./snaptrade"
+import {
+  createSubscriptionTool,
+  dismissSubscriptionSuggestion,
+  getSubscriptionsTool,
+  updateSubscriptionTool,
+} from "./subscriptions"
 import {
   deletePayeesTool,
   listPayeesTool,
@@ -33,6 +40,7 @@ import {
 } from "./rules"
 import {
   getActivity,
+  getDashboardReport,
   getExchangeRates,
   getInvestments,
   getReport,
@@ -96,4 +104,10 @@ export const tools: FlorinTool[] = [
   ibkrStatus,
   ibkrPull,
   importSchwabFilesTool,
+  syncSnapTradeTool,
+  getDashboardReport,
+  getSubscriptionsTool,
+  createSubscriptionTool,
+  updateSubscriptionTool,
+  dismissSubscriptionSuggestion,
 ]

@@ -79,31 +79,40 @@ function savedKeys(): SnapTradeKeys | null {
   return saved ? (JSON.parse(saved) as SnapTradeKeys) : null
 }
 
-function readState(): { state: SnapTradeState; hasSaved: boolean } {
+function readState(): SnapTradeState {
   const row = db()
     .select({ value: settings.value })
     .from(settings)
     .where(eq(settings.key, STATE_KEY))
     .get()
-  if (!row)
-    return { state: { connectionError: null, accounts: {} }, hasSaved: false }
+  if (!row) {
+    const linked = linkedAccounts()
+    if (linked.length !== 1) return { connectionError: null, accounts: {} }
+    const job = getJob(SNAPTRADE_JOB)
+    return {
+      connectionError: null,
+      accounts: {
+        [linked[0].id]: {
+          lastSyncAt: job.lastSuccessAt,
+          lastError: job.lastError,
+        },
+      },
+    }
+  }
   try {
     const parsed = JSON.parse(row.value) as Partial<SnapTradeState>
     return {
-      state: {
-        connectionError:
-          typeof parsed.connectionError === "string"
-            ? parsed.connectionError
-            : null,
-        accounts:
-          parsed.accounts && typeof parsed.accounts === "object"
-            ? parsed.accounts
-            : {},
-      },
-      hasSaved: true,
+      connectionError:
+        typeof parsed.connectionError === "string"
+          ? parsed.connectionError
+          : null,
+      accounts:
+        parsed.accounts && typeof parsed.accounts === "object"
+          ? parsed.accounts
+          : {},
     }
   } catch {
-    return { state: { connectionError: null, accounts: {} }, hasSaved: false }
+    return { connectionError: null, accounts: {} }
   }
 }
 
@@ -141,7 +150,7 @@ function linkedAccounts(): Account[] {
 export function getSnapTradeStatus(): SnapTradeStatus {
   const keys = secretInfo(KEYS_KEY)
   const linked = linkedAccounts()
-  const { state, hasSaved } = readState()
+  const state = readState()
   const job = getJob(SNAPTRADE_JOB)
   const items: SnapTradeLinked[] = linked.map((account) => {
     const latest = db()
@@ -151,10 +160,6 @@ export function getSnapTradeStatus(): SnapTradeStatus {
       .orderBy(sql`${accountValues.date} desc`)
       .get()
     const per = state.accounts[String(account.id)]
-    // Before the first sync after upgrading from single-account SnapTrade,
-    // carry over the job's last sync time and error so nothing looks blank.
-    const lastSyncAt = hasSaved ? (per?.lastSyncAt ?? null) : job.lastSuccessAt
-    const lastError = hasSaved ? (per?.lastError ?? null) : job.lastError
     return {
       id: account.id,
       name: account.name,
@@ -162,14 +167,13 @@ export function getSnapTradeStatus(): SnapTradeStatus {
       currency: account.currency,
       value: latest?.value ?? null,
       asOf: latest?.date ?? null,
-      lastSyncAt,
-      lastError,
+      lastSyncAt: per?.lastSyncAt ?? null,
+      lastError: per?.lastError ?? null,
     }
   })
-  const syncTimes = [
-    job.lastSuccessAt,
-    ...items.map((a) => a.lastSyncAt),
-  ].filter((t): t is string => !!t)
+  const syncTimes = items
+    .map((a) => a.lastSyncAt)
+    .filter((t): t is string => !!t)
   const lastSyncAt = syncTimes.length ? syncTimes.sort().at(-1)! : null
   return {
     configured: keys.set && items.length > 0,
@@ -354,6 +358,11 @@ export async function connectSnapTrade(
     currency,
     onBudget: false,
   })
+  if (!alreadyLinked) {
+    const state = readState()
+    delete state.accounts[String(target.id)]
+    saveState(state)
+  }
   linkAccount(actor, target.id, {
     provider: "snaptrade",
     externalId: found.account.id,
@@ -362,11 +371,7 @@ export async function connectSnapTrade(
   // If a sync was already in flight before this account was linked, run once
   // more so the new account syncs right away.
   const after = readState()
-  if (
-    after.hasSaved &&
-    !after.state.connectionError &&
-    !after.state.accounts[String(target.id)]
-  )
+  if (!after.connectionError && !after.accounts[String(target.id)])
     await runJobNow(SNAPTRADE_JOB)
   return getSnapTradeStatus()
 }
@@ -396,11 +401,9 @@ export function unlinkSnapTradeAccount(
   if (account.provider !== "snaptrade")
     throw new InvalidInput(`${account.name} isn't linked to SnapTrade.`)
   linkAccount(actor, account.id, { provider: null, externalId: null })
-  const { state, hasSaved } = readState()
-  if (hasSaved) {
-    delete state.accounts[String(account.id)]
-    saveState(state)
-  }
+  const state = readState()
+  delete state.accounts[String(account.id)]
+  saveState(state)
   const remaining = linkedAccounts()
   if (!state.connectionError) {
     const errors = remaining
@@ -439,8 +442,7 @@ export async function syncSnapTrade(): Promise<void> {
   const linked = linkedAccounts().filter((a) => a.externalId)
   if (!keys || !linked.length) return
 
-  const { state, hasSaved } = readState()
-  const priorJobSuccess = hasSaved ? null : getJob(SNAPTRADE_JOB).lastSuccessAt
+  const state = readState()
 
   let remotes: RemoteAccount[]
   try {
@@ -456,7 +458,7 @@ export async function syncSnapTrade(): Promise<void> {
     for (const account of linked) {
       const prev = state.accounts[String(account.id)]
       cleared[String(account.id)] = {
-        lastSyncAt: hasSaved ? (prev?.lastSyncAt ?? null) : priorJobSuccess,
+        lastSyncAt: prev?.lastSyncAt ?? null,
         lastError: null,
       }
     }
@@ -468,7 +470,6 @@ export async function syncSnapTrade(): Promise<void> {
   const errors: string[] = []
   for (const account of linked) {
     const prev = state.accounts[String(account.id)]
-    const prevSyncAt = hasSaved ? (prev?.lastSyncAt ?? null) : priorJobSuccess
     try {
       await syncOneAccount(keys, account, remotes)
       next.accounts[String(account.id)] = {
@@ -486,7 +487,7 @@ export async function syncSnapTrade(): Promise<void> {
           error
         )
       next.accounts[String(account.id)] = {
-        lastSyncAt: prevSyncAt,
+        lastSyncAt: prev?.lastSyncAt ?? null,
         lastError: raw,
       }
       const labeled =

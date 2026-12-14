@@ -4,6 +4,7 @@
 import { sql } from "drizzle-orm"
 import { cadences } from "../../shared/subscriptions"
 import {
+  check,
   index,
   integer,
   primaryKey,
@@ -106,7 +107,16 @@ export const deletedImports = sqliteTable(
 export const transactions = sqliteTable(
   "transactions",
   {
-    id: integer().primaryKey(),
+    id: integer().primaryKey({ autoIncrement: true }),
+    historyAfter: integer("history_after").notNull().default(0),
+    legacyHoldOrigin: text("legacy_hold_origin", {
+      enum: ["bank", "manual", "unknown"],
+    }),
+    statusBeforeMatch: text("status_before_match", {
+      enum: ["pending", "cleared"],
+    }),
+    pendingBankDate: text("pending_bank_date"),
+    pendingBankAmount: integer("pending_bank_amount"),
     accountId: integer("account_id")
       .notNull()
       .references(() => accounts.id, { onDelete: "cascade" }),
@@ -135,6 +145,7 @@ export const transactions = sqliteTable(
       .default(sql`(CURRENT_TIMESTAMP)`),
   },
   (t) => [
+    check("transaction_id_safe", sql`${t.id} <= 9007199254740991`),
     index("transactions_account_date").on(t.accountId, t.date),
     index("transactions_date").on(t.date),
     index("transactions_category").on(t.categoryId),

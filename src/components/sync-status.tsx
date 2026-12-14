@@ -4,10 +4,17 @@
 // Retry, or the setting to change). Healthy connections stay quiet: a muted
 // "Synced 2 hr ago". It reads the connectors' own status endpoints; with
 // nothing connected there is no line at all.
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import {
+  useMutation,
+  useMutationState,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query"
+import type { QueryClient } from "@tanstack/react-query"
 import { Link, useRouterState } from "@tanstack/react-router"
 import { toast } from "sonner"
 import { ApiError, api } from "@/lib/api"
+import { embedded } from "@/lib/platform"
 import { formatDateTime, formatRelative } from "@/lib/format"
 import { cn } from "@/lib/utils"
 import {
@@ -16,6 +23,7 @@ import {
   snaptradeProblem,
 } from "@/components/connections/recovery"
 import type { Provider } from "@/components/connections/recovery"
+import { invalidateAfterEdit } from "@/components/transactions/queries"
 import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
 import {
@@ -69,6 +77,7 @@ async function optional<T>(path: string): Promise<T | null> {
 
 export type Connection = {
   key: string
+  scope: string
   name: string
   lastSyncAt: string | null
   syncing: boolean
@@ -99,7 +108,11 @@ const IBKR_KEY = ["connections", "ibkr"]
 const SNAPTRADE_KEY = ["connections", "snaptrade"]
 
 /** Each connection florin has, from the connectors' status endpoints. */
-export function useConnections() {
+export const useConnections = embedded
+  ? (): Connection[] => []
+  : useProviderConnections
+
+function useProviderConnections() {
   const bank = useQuery({
     queryKey: EB_KEY,
     queryFn: () => optional<EnableBankingStatus>("/connections/enable-banking"),
@@ -117,20 +130,36 @@ export function useConnections() {
     refetchInterval: (q) => (q.state.data?.running ? 2_000 : 60_000),
   })
   const returnTo = useRouterState({ select: (s) => s.location.href })
+  const pending = useMutationState({
+    filters: { mutationKey: ["run-connections"], status: "pending" },
+    select: (mutation) => mutation.state.variables as Connection[],
+  })
+  const busy = new Set(pending.flat().map((connection) => connection.scope))
+  return connectionRows(bank.data, ibkr.data, snaptrade.data, returnTo, busy)
+}
 
+export function connectionRows(
+  bank: EnableBankingStatus | null | undefined,
+  ibkr: IbkrStatus | null | undefined,
+  snaptrade: SnapTradeStatus | null | undefined,
+  returnTo: string,
+  busy = new Set<string>()
+) {
   const connections: Connection[] = []
-  for (const link of bank.data?.links ?? []) {
+  for (const link of bank?.links ?? []) {
     if (link.state === "revoked") continue
     const ended = link.state === "expired"
     const ending =
       !ended && link.daysLeft !== null && link.daysLeft <= 7
         ? link.daysLeft
         : null
+    const scope = `bank-${link.id}`
     connections.push({
-      key: `bank-${link.id}`,
+      key: scope,
+      scope,
       name: link.bank,
       lastSyncAt: link.lastSyncAt,
-      syncing: link.syncing,
+      syncing: link.syncing || busy.has(scope),
       problem: ended
         ? "Access ended"
         : ending !== null
@@ -164,15 +193,16 @@ export function useConnections() {
               }),
     })
   }
-  if (ibkr.data?.configured) {
-    const next = ibkr.data.nextPullAllowedAt
-    const error = ibkr.data.lastError
+  if (ibkr?.configured) {
+    const next = ibkr.nextPullAllowedAt
+    const error = ibkr.lastError
     const recovery = error ? ibkrRecovery(error) : null
     connections.push({
       key: "ibkr",
+      scope: "ibkr",
       name: "Interactive Brokers",
-      lastSyncAt: ibkr.data.lastPullAt,
-      syncing: ibkr.data.running,
+      lastSyncAt: ibkr.lastPullAt,
+      syncing: ibkr.running || busy.has("ibkr"),
       problem: error ? `Report failed: ${firstSentence(error)}` : null,
       tone: error ? "negative" : "ok",
       action: "sync",
@@ -184,17 +214,18 @@ export function useConnections() {
       run: () => api("/connections/ibkr/pull", { method: "POST" }),
     })
   }
-  if (snaptrade.data?.configured) {
-    const anyAccountError = snaptrade.data.accounts.some((a) => a.lastError)
-    for (const account of snaptrade.data.accounts) {
+  if (snaptrade?.configured) {
+    const anyAccountError = snaptrade.accounts.some((a) => a.lastError)
+    for (const account of snaptrade.accounts) {
       const error =
-        account.lastError ?? (anyAccountError ? null : snaptrade.data.lastError)
+        account.lastError ?? (anyAccountError ? null : snaptrade.lastError)
       const said = error ? snaptradeProblem(error) : null
       connections.push({
         key: `snaptrade-${account.id}`,
+        scope: "snaptrade",
         name: account.name,
-        lastSyncAt: account.lastSyncAt ?? snaptrade.data.lastSyncAt,
-        syncing: snaptrade.data.running,
+        lastSyncAt: account.lastSyncAt,
+        syncing: snaptrade.running || busy.has("snaptrade"),
         problem: said?.problem ?? null,
         tone: error ? "negative" : "ok",
         action: "sync",
@@ -209,6 +240,47 @@ export function useConnections() {
     .map((c, i) => [c, i] as const)
     .sort(([a, i], [b, j]) => RANK[a.tone] - RANK[b.tone] || i - j)
     .map(([c]) => c)
+}
+
+export function runnableSyncs(connections: Connection[]) {
+  const actions = new Map<string, Connection>()
+  for (const connection of connections) {
+    if (
+      connection.action === "sync" &&
+      !connection.fix &&
+      !connection.wait &&
+      !connection.syncing
+    )
+      actions.set(connection.scope, connection)
+  }
+  return [...actions.values()]
+}
+
+export async function runConnections(
+  client: QueryClient,
+  actions: Connection[]
+) {
+  const results = await Promise.allSettled(
+    actions.map((action) => action.run())
+  )
+  if (actions.some((action) => action.action === "sync"))
+    invalidateAfterEdit(client)
+  await Promise.all(
+    [EB_KEY, IBKR_KEY, SNAPTRADE_KEY].map((queryKey) =>
+      client.invalidateQueries({ queryKey })
+    )
+  )
+  const failed = results.find((result) => result.status === "rejected")
+  if (failed) throw failed.reason
+}
+
+export function useRunConnections() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationKey: ["run-connections"],
+    mutationFn: (actions: Connection[]) => runConnections(client, actions),
+    onError: (error) => toast.error(error.message),
+  })
 }
 
 /** The footer line's state: syncing, the worst problem, or the oldest sync. */
@@ -241,7 +313,7 @@ export function syncSummary(connections: Connection[]): {
     .map((c) => c.lastSyncAt)
     .filter((t): t is string => !!t)
     .sort()
-  const oldest = times[0] ?? null
+  const oldest = times.length === connections.length ? times[0] : null
   return {
     text: oldest ? `Synced ${formatRelative(oldest)}` : "Not synced yet",
     tone: "ok",
@@ -303,19 +375,7 @@ function ConnectionRow({
   connection: Connection
   onNavigate?: () => void
 }) {
-  const queryClient = useQueryClient()
-  const run = useMutation({
-    mutationFn: c.run,
-    onSettled: () => {
-      void queryClient.invalidateQueries({ queryKey: EB_KEY })
-      void queryClient.invalidateQueries({ queryKey: IBKR_KEY })
-      void queryClient.invalidateQueries({ queryKey: SNAPTRADE_KEY })
-    },
-    onError: (error) =>
-      toast.error(error.message, {
-        action: { label: "Retry", onClick: () => run.mutate() },
-      }),
-  })
+  const run = useRunConnections()
   const busy = c.syncing || run.isPending
   const label =
     c.action === "renew" ? "Renew" : c.problem ? "Retry" : "Sync now"
@@ -374,7 +434,7 @@ function ConnectionRow({
             size="sm"
             className={cn(!c.problem && "text-muted-foreground")}
             disabled={busy || !!c.wait}
-            onClick={() => run.mutate()}
+            onClick={() => run.mutate([c])}
           >
             {busy && <Spinner />}
             {label}

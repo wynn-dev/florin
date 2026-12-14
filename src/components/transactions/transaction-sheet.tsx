@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useLayoutEffect, useRef, useState } from "react"
 import { useForm } from "@tanstack/react-form"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { ChevronDownIcon, XIcon } from "lucide-react"
@@ -12,7 +12,9 @@ import {
   parseAmount,
   today,
 } from "@/lib/format"
-import { useIsMobile } from "@/hooks/use-mobile"
+import { useEditorLayout, watchEditor } from "@/embedded/editor-layout"
+import { trackEditor } from "@/embedded/navigation"
+import { embedded } from "@/lib/platform"
 import { AmountInput } from "@/components/amount-input"
 import { CategoryPicker } from "@/components/category-picker"
 import { PayeePicker } from "@/components/payee-picker"
@@ -91,7 +93,7 @@ export function TransactionSheet({
   /** The account a new transaction starts in. */
   defaultAccountId?: number
 }) {
-  const isMobile = useIsMobile()
+  const isMobile = useEditorLayout(open)
   // Keep showing the last transaction while the sheet animates closed.
   const [shown, setShown] = useState(transaction)
   if (transaction && transaction !== shown) setShown(transaction)
@@ -100,6 +102,7 @@ export function TransactionSheet({
   const body = (
     <TransactionForm
       key={`${editing?.id ?? "new"}-${open}`}
+      open={open}
       transaction={editing ?? null}
       defaultAccountId={defaultAccountId}
       onDone={() => onOpenChange(false)}
@@ -109,7 +112,11 @@ export function TransactionSheet({
 
   if (isMobile)
     return (
-      <Drawer open={open} onOpenChange={onOpenChange}>
+      <Drawer
+        open={open}
+        repositionInputs={!embedded}
+        onOpenChange={onOpenChange}
+      >
         <DrawerContent className="gap-0 data-[vaul-drawer-direction=bottom]:max-h-[92dvh]">
           <DrawerHeader className="pb-2 text-left">
             <DrawerTitle>{title}</DrawerTitle>
@@ -149,7 +156,7 @@ type Values = {
   notes: string
 }
 
-function initialValues(
+export function initialValues(
   t: Transaction | null,
   defaultAccountId: number | undefined,
   currency: (accountId: number) => string
@@ -186,11 +193,13 @@ function initialValues(
 }
 
 function TransactionForm({
+  open,
   transaction: t,
   defaultAccountId,
   onDone,
   onNext,
 }: {
+  open: boolean
   transaction: Transaction | null
   defaultAccountId?: number
   onDone: () => void
@@ -224,6 +233,9 @@ function TransactionForm({
       }
     },
   })
+  useLayoutEffect(() => {
+    if (embedded && open) return trackEditor(t?.id ?? null, form.store)
+  }, [open, t?.id, form.store])
 
   return (
     <form
@@ -235,7 +247,10 @@ function TransactionForm({
         void form.handleSubmit()
       }}
     >
-      <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-4 pt-3 pb-5 sm:px-6">
+      <div
+        ref={watchEditor}
+        className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-4 pt-3 pb-5 sm:px-6"
+      >
         <FieldGroup className="gap-4">
           <div className="grid grid-cols-2 gap-3">
             <form.Field name="date">
@@ -575,7 +590,7 @@ function toErrors(errors: unknown[]): { message: string }[] {
 }
 
 /** The request the form's values make: a whole new transaction, or only what changed. */
-function toInput(
+export function toInput(
   v: Values,
   t: Transaction | null,
   initial: Values,
@@ -629,13 +644,15 @@ function toInput(
   }
   const was = initial.category
   if (transfer) {
+    const sourceChanged = currency(v.accountId) !== currency(initial.accountId)
     if (was?.type !== "transfer" || was.accountId !== transfer.accountId)
       patch.transferAccountId = transfer.accountId
     // Into an account in the source's currency, the other leg mirrors the
     // amount again, not what it received in the old one's.
     if (
-      patch.transferAccountId &&
-      received === null &&
+      (patch.transferAccountId || sourceChanged) &&
+      !t.transferKept &&
+      currency(v.accountId) === currency(transfer.accountId) &&
       t.transferAmount !== null &&
       t.transferAmount !== -v.amount!
     )
@@ -644,7 +661,9 @@ function toInput(
       patch.categoryId = v.budgetCategoryId
     if (
       transferAmount !== undefined &&
-      (v.received !== initial.received || patch.transferAccountId)
+      (v.received !== initial.received ||
+        patch.transferAccountId ||
+        sourceChanged)
     )
       patch.transferAmount = transferAmount
   } else {

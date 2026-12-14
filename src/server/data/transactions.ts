@@ -1,10 +1,9 @@
 import { and, desc, eq, gte, inArray, isNull, lte, or, sql } from "drizzle-orm"
 import { alias } from "drizzle-orm/sqlite-core"
-import type { AnySQLiteColumn } from "drizzle-orm/sqlite-core"
 import { STARTING_BALANCES, db, schema } from "../db"
 import { getAccount } from "./accounts"
 import { getCategory } from "./categories"
-import { logChange, money } from "./changes"
+import { liveTransactionChange, logChange, money } from "./changes"
 import { minorDigits } from "./fx"
 import { payeeCategory, payeeIdForName } from "./payees"
 import { checkAccountIds, transactionScope } from "./reports"
@@ -45,29 +44,21 @@ const transferAccount = alias(accounts, "transfer_account")
 type Tx = Parameters<Parameters<Database["transaction"]>[0]>[0]
 
 /**
- * Whether a row is a transaction of its own rather than a leg florin made for
- * a transfer: it came from a bank or an import, or it was added (and logged
- * as added) by itself. A leg florin makes is added with its transfer and has
- * neither.
- */
-function ownRow(row: {
-  id: AnySQLiteColumn
-  importedId: AnySQLiteColumn
-}): SQL {
-  return sql`(${row.importedId} is not null or exists (select 1 from ${changes} where ${changes.entity} = 'transaction' and ${changes.action} = 'create' and ${changes.entityId} = ${row.id}))`
-}
-
-/**
  * Whether the other leg stays when this one goes (is deleted or stops being a
  * transfer): always when it came from a bank or an import, so nothing a bank
  * sent is lost; and when the two were linked, each a transaction of its own.
  * A transfer florin made goes as a whole.
  */
-function keepsLeg(
-  row: { id: AnySQLiteColumn; importedId: AnySQLiteColumn },
-  leg: { id: AnySQLiteColumn; importedId: AnySQLiteColumn }
-): SQL {
-  return sql`(${leg.importedId} is not null or (${ownRow(leg)} and ${ownRow(row)}))`
+function keepsLeg(): SQL {
+  return sql`(${transferLeg.importedId} is not null or exists (
+    select 1 from ${changes} where ${changes.entity} = 'transaction'
+    and ${changes.entityId} = ${transactions.id} and ${changes.relatedId} = ${transferLeg.id}
+    and not exists (
+      select 1 from ${changes} boundary where boundary.entity = 'transaction'
+      and boundary.entity_id in (${transactions.id}, ${transferLeg.id})
+      and boundary.action in ('create', 'delete') and boundary.id > ${changes.id}
+    )
+  ))`
 }
 
 /**
@@ -105,7 +96,7 @@ function selectTransactions(
       bookedDate: transactions.bookedDate,
       transferAmount: transferLeg.amount,
       transferKept:
-        sql<boolean>`${transactions.transferId} is not null and ${keepsLeg(transactions, transferLeg)}`.mapWith(
+        sql<boolean>`${transactions.transferId} is not null and ${keepsLeg()}`.mapWith(
           Boolean
         ),
       startingBalance: startingBalanceRow().mapWith(Boolean),
@@ -151,9 +142,8 @@ function filterConditions(f: TransactionFilter): SQL | undefined {
         db()
           .select({ id: changes.entityId })
           .from(changes)
-          .where(
-            and(eq(changes.batch, f.change), eq(changes.entity, "transaction"))
-          )
+          .innerJoin(transactions, liveTransactionChange())
+          .where(eq(changes.batch, f.change))
       )
     )
   if (f.payeeId !== undefined) where.push(eq(transactions.payeeId, f.payeeId))
@@ -307,6 +297,12 @@ export function describeTransaction(t: Transaction): string {
   return `${money(t.amount, getAccount(t.accountId).currency)} ${where} on ${t.date}`
 }
 
+function mirrorAmount(amount: number, received: number | undefined): number {
+  if (received !== undefined && received !== -amount)
+    throw new InvalidInput("same-currency transfer amounts must balance")
+  return -amount
+}
+
 function insertTransaction(tx: Tx, input: NewTransaction): number {
   checkObject(input, "a transaction")
   getAccount(input.accountId)
@@ -429,8 +425,8 @@ function addTransferLeg(
       accountId,
       date: source.date,
       amount:
-        amount === undefined
-          ? -source.amount
+        getAccount(source.accountId).currency === getAccount(accountId).currency
+          ? mirrorAmount(source.amount, amount)
           : checkAmount(amount, "transferAmount"),
       notes: source.notes,
       status: source.status,
@@ -535,7 +531,8 @@ function applyPatch(tx: Tx, id: number, patch: TransactionPatch): string[] {
   // A leg moved (or a transfer made) across currencies can't mirror the
   // amount: what arrives in the other account has to be said.
   const moved =
-    set.accountId !== undefined || patch.transferAccountId !== undefined
+    (set.accountId !== undefined && set.accountId !== current.accountId) ||
+    transferAccountId !== current.transferAccountId
   if (
     moved &&
     transferAccountId !== null &&
@@ -580,10 +577,25 @@ function applyPatch(tx: Tx, id: number, patch: TransactionPatch): string[] {
       legAccount.currency ===
       getAccount(set.accountId ?? current.accountId).currency
     if (set.date !== undefined && own) mirror.date = set.date
-    if (patch.transferAmount !== undefined)
+    if (
+      sameCurrency &&
+      (moved || set.amount !== undefined || patch.transferAmount !== undefined)
+    ) {
+      const amount = mirrorAmount(
+        set.amount ?? current.amount,
+        patch.transferAmount
+      )
+      if (
+        !own &&
+        amount !== current.transferAmount &&
+        patch.transferAmount === undefined
+      )
+        throw new InvalidInput(
+          "unlink the transfer before changing the other transaction's amount"
+        )
+      mirror.amount = amount
+    } else if (patch.transferAmount !== undefined)
       mirror.amount = checkAmount(patch.transferAmount, "transferAmount")
-    else if (set.amount !== undefined && sameCurrency)
-      mirror.amount = -set.amount
     if (set.notes !== undefined && own) mirror.notes = set.notes
     if (set.status !== undefined && own) mirror.status = set.status
     if (patch.transferAccountId) mirror.accountId = patch.transferAccountId
@@ -721,9 +733,19 @@ export function deleteTransaction(actor: Actor, id: number): void {
  * transaction of its own stays, as a plain row.
  */
 export function deleteTransactions(actor: Actor, ids: number[]): void {
-  const doomed = checkList(ids, "ids").map((id) => getTransaction(id))
   db().transaction((tx) => {
+    const doomed = checkList(ids, "ids").map((id) => getTransaction(id, tx))
     for (const t of doomed) {
+      if (
+        t.transferAccountId &&
+        !t.transferKept &&
+        t.transferAmount !== -t.amount &&
+        getAccount(t.accountId).currency ===
+          getAccount(t.transferAccountId).currency
+      )
+        throw new InvalidInput(
+          "Undo cannot restore an unbalanced same-currency transfer. Correct the amounts or unlink it before deleting."
+        )
       tx.delete(transactions).where(eq(transactions.id, t.id)).run()
       if (t.importedId && BANK_ROW_ID.test(t.importedId))
         tx.insert(deletedImports)

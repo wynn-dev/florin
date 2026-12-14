@@ -10,7 +10,10 @@ export default defineConfig({
     tailwindcss(),
     tanstackStart(),
     // The jobs plugin starts the background jobs when the server boots.
-    nitro({ preset: "node-server", plugins: ["./src/server/plugins/jobs.ts"] }),
+    nitro({
+      preset: "node-server",
+      plugins: ["./src/server/plugins/jobs.ts", "./src/server/plugins/tern.ts"],
+    }),
     viteReact(),
   ],
 })

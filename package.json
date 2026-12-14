@@ -10,7 +10,7 @@
   },
   "scripts": {
     "dev": "vite dev --port 4780",
-    "build": "vite build && vite build --config vite.cli.config.ts",
+    "build": "vite build && vite build --config vite.cli.config.ts && node scripts/build-money.ts",
     "florin": "node .output/cli.mjs",
     "db:generate": "drizzle-kit generate",
     "lint": "eslint",

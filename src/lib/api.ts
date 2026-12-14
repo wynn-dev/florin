@@ -2,6 +2,7 @@
 // options built on them. Types come from src/shared/types.ts, the same ones
 // the server returns.
 import { queryOptions } from "@tanstack/react-query"
+import { request } from "@/lib/platform"
 import type { Attention } from "@/shared/attention"
 import type {
   CashFlowReport,
@@ -41,7 +42,7 @@ export async function api<T>(
   path: string,
   init?: { method?: string; body?: unknown }
 ): Promise<T> {
-  const response = await fetch(`/api${path}`, {
+  const response = await request(`/api${path}`, {
     method: init?.method ?? "GET",
     headers:
       init?.body === undefined

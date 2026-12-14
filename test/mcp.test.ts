@@ -3,11 +3,20 @@
 // folder.
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
-import { afterAll, beforeAll, describe, expect, test } from "vitest"
+import { afterAll, beforeAll, describe, expect, test, vi } from "vitest"
 import { useTempHome } from "./setup"
+import {
+  FAKE_ACCOUNT,
+  FAKE_CLIENT_ID,
+  FAKE_CONSUMER_KEY,
+  startFakeSnapTrade,
+} from "./snaptrade/fake-snaptrade"
 import * as data from "@/server/data"
 import { handleMcpRequest } from "@/server/mcp/http"
 import { tools } from "@/server/mcp/tools"
+import { seedDemo } from "@/server/seed"
+import { connectSnapTrade } from "@/server/snaptrade"
+import type { Subscriptions } from "@/shared/subscriptions"
 
 useTempHome()
 
@@ -109,6 +118,16 @@ describe("over HTTP", () => {
       readOnlyHint: false,
       destructiveHint: false,
     })
+    for (const name of ["get_subscriptions", "get_dashboard_report"])
+      expect(byName.get(name)?.annotations?.readOnlyHint).toBe(true)
+    expect(byName.get("sync_snaptrade")?.annotations?.openWorldHint).toBe(true)
+    for (const name of [
+      "create_subscription",
+      "update_subscription",
+      "dismiss_subscription_suggestion",
+      "sync_snaptrade",
+    ])
+      expect(byName.get(name)?.annotations?.readOnlyHint).toBe(false)
     await client.close()
   })
 
@@ -299,6 +318,8 @@ describe("over HTTP", () => {
       amount: -10_000,
       currency: "EUR",
       transferAccount: "Brokerage cash",
+      transferAmount: 10_850,
+      transferCurrency: "USD",
     })
     const [leg] = data.listTransactions({ accountId: usd.id }).items
     expect(leg.amount).toBe(10_850)
@@ -498,5 +519,176 @@ describe("tokens", () => {
     expect(listed.lastUsedAt).toBeNull()
     expect(data.useMcpToken(created.token)?.name).toBe("Agent")
     expect(data.useMcpToken(created.token + "x")).toBeNull()
+  })
+})
+
+describe("dashboard finance tools", () => {
+  useTempHome()
+  let client: Client
+  beforeAll(async () => {
+    seedDemo()
+    const token = data.createMcpToken("person", "Finance")
+    const http = httpClient(token.token)
+    client = http.client
+    await client.connect(http.transport)
+  })
+  afterAll(() => client.close())
+
+  test("subscription review is opt-in, reversible and never books a charge", async () => {
+    const before = data.transactionsCsv()
+    const initial = (await call(client, "get_subscriptions")) as Subscriptions
+    expect(initial.subscriptions).toEqual([])
+    const { key, name, amount, anchor, cadence, currency } =
+      initial.suggestions.find((item) => item.name === "Spotify")!
+    const plan = { name, amount, anchor, cadence, currency, suggestionKey: key }
+    await expect(call(client, "create_subscription", plan)).rejects.toThrow()
+    const confirmed = { ...plan, confirmed: true }
+    await call(client, "dismiss_subscription_suggestion", {
+      key,
+      dismissed: true,
+    })
+    await expect(
+      call(client, "create_subscription", confirmed)
+    ).rejects.toThrow(/no longer/)
+    await call(client, "dismiss_subscription_suggestion", {
+      key,
+      dismissed: false,
+    })
+    const { id } = await call(client, "create_subscription", confirmed)
+    await expect(
+      call(client, "create_subscription", confirmed)
+    ).rejects.toThrow(/no longer/)
+    await call(client, "update_subscription", {
+      id,
+      amount: 1500,
+      active: false,
+    })
+    expect((await call(client, "get_subscriptions")).totals).toEqual([])
+    await call(client, "update_subscription", { id, active: true })
+    await call(client, "create_subscription", {
+      name: "Manual",
+      amount: 2000,
+      currency: "JPY",
+      cadence,
+      anchor,
+      confirmed: true,
+    })
+    const result = await call(client, "get_subscriptions")
+    expect(result).toEqual(data.getSubscriptions())
+    expect(result.totals).toMatchObject([
+      { currency: "EUR", monthly: 1500 },
+      { currency: "JPY", converted: null },
+    ])
+    expect(data.listActivity({ actor: "mcp:Finance" }).total).toBe(6)
+    expect(data.transactionsCsv()).toBe(before)
+  })
+
+  test("dashboard breakdowns and the compact report keep their own shapes", async () => {
+    const accountIds = [
+      data.listAccounts().find((account) => account.onBudget)!.id,
+    ]
+    const query = { accountIds, from: day(1), to: day(7) }
+    const reports = {
+      net_worth: data.netWorthReport({ ...query, step: "week" }),
+      spending: data.spendingReport(query),
+      income_expenses: data.incomeExpenseReport(query),
+      cash_flow: data.cashFlowReport(query),
+    }
+    for (const [report, expected] of Object.entries(reports)) {
+      const result = await call(client, "get_dashboard_report", {
+        ...query,
+        report,
+        ...(report === "net_worth" ? { step: "week" } : {}),
+      })
+      expect(result).toEqual({ currency: "EUR", report, ...expected })
+    }
+    expect(
+      await call(client, "get_dashboard_report", {
+        report: "spending_by_day",
+        month: MONTH,
+      })
+    ).toMatchObject(data.spendingByDay(MONTH))
+    await expect(
+      call(client, "get_dashboard_report", {
+        report: "spending_by_day",
+        accountIds,
+      })
+    ).rejects.toThrow(/month/)
+    expect(
+      (await call(client, "get_report", { report: "spending" })).rows
+    ).toEqual(data.spendingByCategory())
+  })
+
+  test("an exact transaction lookup respects report scope and other filters", async () => {
+    const row = data.listTransactions({ search: "Spotify" }).items[0]
+    const filters = {
+      transactionId: row.id,
+      accountIds: [row.accountId],
+      categoryIds: [row.categoryId!],
+      scope: "spending",
+    }
+    expect(await call(client, "search_transactions", filters)).toMatchObject({
+      total: 1,
+      items: [{ id: row.id, payeeId: row.payeeId }],
+    })
+    expect(
+      (
+        await call(client, "search_transactions", {
+          ...filters,
+          scope: "income",
+        })
+      ).items
+    ).toEqual([])
+    expect(
+      (
+        await call(client, "search_transactions", {
+          ...filters,
+          transactionId: 999999,
+        })
+      ).items
+    ).toEqual([])
+  })
+
+  test("SnapTrade refresh only uses existing links, without disclosing keys or broker ids", async () => {
+    const fake = await startFakeSnapTrade()
+    vi.stubEnv("FLORIN_SNAPTRADE_URL", fake.url)
+    try {
+      await expect(call(client, "sync_snaptrade")).rejects.toThrow(/linked/)
+      expect(fake.calls).toHaveLength(0)
+      const linked = await connectSnapTrade("person", {
+        clientId: FAKE_CLIENT_ID,
+        consumerKey: FAKE_CONSUMER_KEY,
+        snaptradeAccountId: FAKE_ACCOUNT,
+        accountId: null,
+      })
+      const accountId = linked.accounts[0].id
+      const before = data.listTransactions({ accountId }).total
+      fake.activities.push({
+        ...fake.activities[4],
+        transaction_id: "mcp-new",
+        date: "2026-12-03T00:00:00Z",
+      })
+      const result = await call(client, "sync_snaptrade")
+      expect(result.accounts).toMatchObject([
+        { id: accountId, value: 400000, lastError: null },
+      ])
+      expect(data.listTransactions({ accountId }).total).toBe(before + 1)
+      for (const hidden of [
+        FAKE_ACCOUNT,
+        FAKE_CLIENT_ID,
+        FAKE_CONSUMER_KEY,
+        "externalId",
+        "keys",
+      ])
+        expect(JSON.stringify(result).includes(hidden)).toBe(false)
+      fake.disabled = true
+      expect(
+        (await call(client, "sync_snaptrade")).accounts[0].lastError
+      ).toMatch(/broken/)
+      expect(data.listTransactions({ accountId }).total).toBe(before + 1)
+    } finally {
+      vi.unstubAllEnvs()
+      await fake.close()
+    }
   })
 })

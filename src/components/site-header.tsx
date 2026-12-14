@@ -4,6 +4,7 @@ import type { ReactNode } from "react"
 import { PhoneMenu } from "@/components/bottom-bar"
 import { Button } from "@/components/ui/button"
 import { openPalette } from "@/lib/commands"
+import { embedded } from "@/lib/platform"
 
 /**
  * The top of every page: the serif title (after its breadcrumb parent), a
@@ -43,15 +44,17 @@ export function SiteHeader({
       </div>
       <div className="flex shrink-0 items-center gap-1.5 pb-0.5">
         {actions}
-        <Button
-          variant="ghost"
-          size="icon"
-          className="md:hidden"
-          onClick={() => openPalette()}
-        >
-          <SearchIcon />
-          <span className="sr-only">Search</span>
-        </Button>
+        {!embedded && (
+          <Button
+            variant="ghost"
+            size="icon"
+            className="md:hidden"
+            onClick={() => openPalette()}
+          >
+            <SearchIcon />
+            <span className="sr-only">Search</span>
+          </Button>
+        )}
         {pathname === "/" && <PhoneMenu className="md:hidden" />}
       </div>
     </header>

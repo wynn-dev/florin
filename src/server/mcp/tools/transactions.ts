@@ -36,6 +36,18 @@ export const searchTransactions = defineTool({
   description:
     "Finds transactions, newest first, with paging (use nextOffset for the next page). Filters combine: account, category, payee, uncategorized (on-budget transactions that still need a category), status, date range, text (matches payee, bank text, notes and category) and amount range. Amounts are integer minor units in each row's currency; negative = money out, so spending over €50 is maxAmount: -5000. Rows leave out empty fields; status shows only when pending; bankText is the bank's own description when it differs from the payee; a transfer shows transferId (the other leg's id) and transferAccount, the account the money moved to or came from.",
   input: {
+    transactionId: zId
+      .optional()
+      .describe("Only this exact entry, or no rows if deleted"),
+    scope: z
+      .enum(["spending", "income", "goal", "budget", "cash"])
+      .optional()
+      .describe("Only rows contributing to this report or budget figure"),
+    accountIds: z
+      .array(zId)
+      .optional()
+      .describe("Accounts selected in the report"),
+    categoryIds: z.array(zId).optional().describe("Any of these categories"),
     accountId: zId.optional(),
     categoryId: zId.optional(),
     payeeId: zId.optional(),
