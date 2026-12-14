@@ -85,8 +85,12 @@ WITH recorded AS MATERIALIZED (
   FROM events
   LEFT JOIN leg_edits ON leg = entity_id AND entity = 'transaction'
   WHERE id < last_match AND can_insert
+), account_starts AS (
+  SELECT entity_id, max(id) AS created FROM changes
+  WHERE entity = 'account' AND action = 'create' GROUP BY entity_id
 ), imported_at_release AS (
   SELECT original.id FROM transactions original JOIN leg_edits leg ON leg.leg = original.id
+  LEFT JOIN account_starts destination ON destination.entity_id = original.account_id
   WHERE leg.released IS NOT NULL AND original.imported_id IS NOT NULL AND (
     (original.imported_id NOT GLOB 'er:*' AND original.imported_id NOT GLOB 'h:*'
       AND original.imported_id NOT GLOB 'pend:*' AND original.imported_id NOT GLOB 'eb:*')
@@ -96,12 +100,11 @@ WITH recorded AS MATERIALIZED (
         AND prior.minimum_id <= original.id
         AND (prior.entity = 'account' OR (prior.account_count >= 2 AND prior.entity_id < original.id
           AND (prior.action = 'update' OR prior.entity_id = original.id - 1)))
-        AND ((prior.entity = 'account' AND prior.entity_id = original.account_id)
-          OR (prior.entity = 'transaction' AND NOT EXISTS (
-            SELECT 1 FROM changes a WHERE a.entity = 'account' AND a.entity_id = original.account_id
-              AND a.action = 'create' AND a.id > prior.id))
-          OR leg.direct_move > prior.id OR EXISTS (
+        AND ((prior.id >= coalesce(destination.created, 0)
+            AND (prior.entity = 'transaction' OR prior.entity_id = original.account_id))
+          OR leg.direct_move > max(prior.id, coalesce(destination.created, 0)) OR EXISTS (
             SELECT 1 FROM changes link JOIN events redirect ON redirect.id > link.id
+              AND redirect.id > coalesce(destination.created, 0)
               AND redirect.entity = 'transaction' AND redirect.action = 'update' AND redirect.can_insert
             LEFT JOIN leg_edits other ON other.leg = redirect.entity_id
             WHERE link.entity = 'transaction' AND (

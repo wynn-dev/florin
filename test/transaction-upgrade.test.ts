@@ -411,6 +411,7 @@ test.each([
   "purchase after",
   "opening after",
   "opening after with earlier purchase match",
+  "opening after with earlier transfer and unlink",
   "opening after with later transfer",
   "opening after with later transfer and third account",
   "opening after with later transfer and unlink",
@@ -422,7 +423,8 @@ test.each([
     const matchedBefore = scenario.endsWith("before")
     const source = scenario.startsWith("opening")
     const laterTransfer = scenario.includes("later transfer")
-    const earlier = laterTransfer || scenario.endsWith("purchase match")
+    const earlyTransfer = scenario.includes("earlier transfer")
+    const earlier = laterTransfer || scenario.includes("earlier")
     const opening = matchedBefore ? 5000 : 200
     const match = `('${actor}', 'update', 'transaction', NULL, 'Matched', NULL)`
     const unlink =
@@ -437,6 +439,12 @@ test.each([
       INSERT INTO changes (actor, action, entity, entity_id, summary, detail) VALUES
         ('person', 'create', 'transaction', 1, 'Purchase', 'Added'),
         ${earlier ? `${match},` : ""}
+        ${
+          earlyTransfer
+            ? `('person', 'update', 'transaction', 1, 'Transfer', 'Made a transfer to Other'),
+          ('person', 'update', 'transaction', 1, 'Unlink', 'No longer a transfer'),`
+            : ""
+        }
         ('person', 'create', 'account', 2, 'Added checking account Savings with €${opening / 100}.00', NULL),
         ('${actor}', 'create', 'transaction', 3, 'Hold', 'Added'),
         ('${actor}', 'create', 'transaction', 4, 'Other hold', 'Added'),
@@ -445,8 +453,8 @@ test.each([
         ('person', 'update', 'transaction', 2, 'Transfer', 'Made a transfer to Current'),
         ${scenario === "mirror before" ? `${match}, ${unlink}` : `${unlink}, ${match}`};
     `)
-    const laterUnlink = scenario.endsWith("and unlink")
-    if (scenario.endsWith("third account") || laterUnlink)
+    const laterUnlink = laterTransfer && scenario.endsWith("and unlink")
+    if (scenario.endsWith("third account") || laterUnlink || earlyTransfer)
       old.exec(
         `INSERT INTO accounts (name, type, currency, on_budget) VALUES ('Other', 'checking', 'EUR', 1)`
       )
