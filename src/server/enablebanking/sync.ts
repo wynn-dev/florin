@@ -268,6 +268,10 @@ const pendingDate = sql<string>`coalesce(${transactions.pendingBankDate}, ${tran
 type LedgerRow = typeof transactions.$inferSelect
 type Choices = { row: LedgerRow; bankDate: string; candidates: Row[] }
 
+const exactBankMatch = (row: LedgerRow, candidate: Row) =>
+  candidate.amount === (row.pendingBankAmount ?? row.amount) &&
+  candidate.payee.toLowerCase() === (row.importedPayee?.toLowerCase() ?? "")
+
 function assignRows(entries: Choices[], competing = new Set<Row>()) {
   type Match = { row: LedgerRow; candidate: Row; score: bigint }
   type Path = { gain: bigint; last?: Match; previous?: Path }
@@ -288,12 +292,17 @@ function assignRows(entries: Choices[], competing = new Set<Row>()) {
         let score = matched - distance
         if (sameMemo) score += named
         if (
-          candidate.amount === (row.pendingBankAmount ?? row.amount) &&
-          (BANK_ID.test(row.importedId ?? "")
-            ? candidate.payee.toLowerCase() ===
-              (row.importedPayee?.toLowerCase() ?? "")
-            : row.transferId && sameMemo && competing.has(candidate))
-        ) {
+          candidate.importedId.startsWith("h:") &&
+          row.importedId === `pend:${candidate.importedId.slice(2)}`
+        )
+          score += exact * named
+        const bankMatch = BANK_ID.test(row.importedId ?? "")
+          ? (candidate.status !== "pending" ||
+              row.transferId ||
+              row.pendingBankDate) &&
+            exactBankMatch(row, candidate)
+          : row.transferId && sameMemo && competing.has(candidate)
+        if (bankMatch) {
           score += exact - distance * bankDateWeight
           if (sameMemo) score += bankMemoWeight
         }
@@ -499,14 +508,14 @@ export function applyRows(
       )
     function candidatesFor({ row, bankDate }: (typeof pending)[number]) {
       const transfer = row.pendingBankDate || row.transferId
+      const manual = !transfer && holdOrigin(tx, row) === "manual"
       const bankAmount = row.pendingBankAmount ?? row.amount
       const payee = row.importedPayee?.toLowerCase() ?? ""
       return fresh
         .filter((r) =>
           r.status === "pending"
-            ? transfer &&
+            ? (transfer ? r.payee.toLowerCase() === payee : manual) &&
               r.amount === bankAmount &&
-              r.payee.toLowerCase() === payee &&
               daysApart(r.date, bankDate) <= 3
             : Math.sign(r.amount) === Math.sign(bankAmount) &&
               daysApart(r.date, bankDate) <= 7 &&
@@ -555,10 +564,18 @@ export function applyRows(
     const holds = pending
       .filter(({ row }) => !cancelled.has(row.importedId!))
       .map((entry) => ({ ...entry, candidates: candidatesFor(entry) }))
-    const assigned = assignRows(
-      [...holds, ...unlinkedChoices()],
-      new Set(holds.flatMap(({ candidates }) => candidates))
+    const competing = new Set(
+      holds.flatMap(({ row, candidates }) =>
+        row.transferId || row.pendingBankDate ? candidates : []
+      )
     )
+    for (const { row, candidates } of holds) {
+      if (row.transferId || row.pendingBankDate) continue
+      for (const candidate of candidates)
+        if (candidate.status !== "pending" && exactBankMatch(row, candidate))
+          competing.delete(candidate)
+    }
+    const assigned = assignRows([...holds, ...unlinkedChoices()], competing)
     const replacements = new Map<number, Row>()
     const matches = new Map<Row, LedgerRow>()
     for (const [candidate, row] of assigned) {
@@ -567,21 +584,21 @@ export function applyRows(
       else matches.set(candidate, row)
     }
     fresh = fresh.filter((row) => !assigned.has(row))
-    const restored = new Set<number>()
     for (const { row: p } of pending) {
-      const wasCancelled = cancelled.has(p.importedId!)
       const replacement = replacements.get(p.id)
       if (replacement?.status === "pending") {
+        const provisional = p.pendingBankDate || p.transferId
         tx.update(transactions)
           .set({
             importedId: replacement.importedId,
             importedPayee: replacement.payee || null,
-            pendingBankDate: replacement.date,
-            pendingBankAmount: replacement.amount,
+            pendingBankDate: provisional ? replacement.date : null,
+            pendingBankAmount: provisional ? replacement.amount : null,
           })
           .where(eq(transactions.id, p.id))
           .run()
-        updated++
+        if (provisional) updated++
+        else matched++
         continue
       }
       const booked = replacement
@@ -608,8 +625,6 @@ export function applyRows(
       const origin = holdOrigin(tx, p)
       if (origin === "unknown") continue
       if (origin === "manual") {
-        if (!wasCancelled && !p.pendingBankDate && !p.transferId)
-          restored.add(p.id)
         tx.update(transactions)
           .set({
             legacyHoldOrigin: null,
@@ -633,14 +648,6 @@ export function applyRows(
     }
 
     // Rows already in the account without a bank id (typed in, or from a CSV).
-    if (restored.size && fresh.length) {
-      const available = unlinkedChoices().filter(({ row }) =>
-        restored.has(row.id)
-      )
-      for (const [candidate, row] of assignRows(available))
-        matches.set(candidate, row)
-      fresh = fresh.filter((row) => !matches.has(row))
-    }
     for (const [row, m] of matches) {
       const provisional = m.transferId && row.status === "pending"
       tx.update(transactions)

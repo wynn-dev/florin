@@ -716,6 +716,126 @@ test.each(
   }
 )
 
+test.each(["hash", "new reference", "overlapping transfer"])(
+  "an edited import keeps its booking ahead of a new transfer: %s",
+  (scenario) => {
+    const accountId = account(`Savings ${scenario}`)
+    const transferAccountId = account(`Checking ${scenario}`)
+    const sync = (status: "PDNG" | "BOOK") => {
+      const rows = mapTransactions(
+        [
+          {
+            transaction_date: date,
+            entry_reference: scenario === "hash" ? null : status,
+            status,
+            transaction_amount: { amount: "100.00", currency: "EUR" },
+            credit_debit_indicator: "CRDT",
+            debtor: { name: "Acme Ltd" },
+            remittance_information: ["Payment"],
+          },
+        ],
+        "fixture",
+        "EUR"
+      )
+      return applyRows(bank, transferAccountId, rows, null)
+    }
+    expect(sync("PDNG").added).toBe(1)
+    const { id } = data.listTransactions({ accountId: transferAccountId })
+      .items[0]
+    data.updateTransaction("person", id, { notes: "invoice 42" })
+    if (scenario === "overlapping transfer") {
+      data.createTransaction("person", {
+        accountId,
+        transferAccountId,
+        date: "2026-12-04",
+        amount: -10000,
+        notes: "bills",
+      })
+      expect(
+        applyRows(
+          bank,
+          transferAccountId,
+          [
+            {
+              date: "2026-12-04",
+              amount: 10000,
+              payee: "Savings",
+              notes: "bills",
+              status: "pending",
+              importedId: "er:bills",
+              cancelled: false,
+            },
+          ],
+          "2026-12-04"
+        ).matched
+      ).toBe(1)
+    }
+    const transfer = data.createTransaction("person", {
+      accountId,
+      transferAccountId,
+      date: "2026-12-04",
+      amount: -10000,
+      notes: "Payment",
+    })
+    expect(sync("BOOK")).toMatchObject({ updated: 1, removed: 0, matched: 0 })
+    expect(sync("BOOK").updated).toBe(0)
+    expect(data.getTransaction(id)).toMatchObject({
+      notes: "invoice 42",
+      status: "cleared",
+    })
+    expect(data.getTransaction(transfer.transferId!).importedId).toBeNull()
+    expect(data.getAccount(transferAccountId).balance).toBe(
+      scenario === "overlapping transfer" ? 30000 : 20000
+    )
+  }
+)
+
+test.each(["cleared", "pending"] as const)(
+  "a changed pending reference competes with new purchases before restoring %s status",
+  (status) => {
+    const accountId = account(`Purchases ${status}`)
+    const bills = data.createTransaction("person", {
+      accountId,
+      date,
+      amount: -10000,
+      notes: "bills",
+      status,
+    })
+    const sync = (reference: string, booked = false) =>
+      applyRows(
+        bank,
+        accountId,
+        [
+          {
+            date,
+            amount: -10000,
+            payee: "Acme Ltd",
+            notes: "bills",
+            importedId: `er:${reference}`,
+            status: booked ? "cleared" : "pending",
+            cancelled: false,
+          },
+        ],
+        null
+      )
+    expect(sync("bills").matched).toBe(1)
+    const rent = data.createTransaction("person", {
+      accountId,
+      date: "2026-12-04",
+      amount: -10000,
+      notes: "rent",
+      status: "cleared",
+    })
+    expect(sync("bills2")).toMatchObject({ added: 0, matched: 1, updated: 0 })
+    closeDatabase()
+    expect(data.getTransaction(bills.id).importedId).toBe("er:bills2")
+    if (status === "cleared") applyRows(bank, accountId, [], null)
+    else expect(sync("bills2", true).updated).toBe(1)
+    expect(data.getTransaction(rent.id)).toEqual(rent)
+    expect(data.getAccount(accountId).clearedBalance).toBe(-20000)
+  }
+)
+
 test.each(["pending", "booked", "both", "revised"])(
   "a new transfer competes with a disappearing hold: %s",
   (scenario) => {

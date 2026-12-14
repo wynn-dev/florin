@@ -406,10 +406,17 @@ test.each(["earlier drop", "opening source", "later drop", "later delete"])(
   }
 )
 
-test.each([true, false])(
+test.each([
+  "mirror before",
+  "purchase after",
+  "opening after",
+  "opening before",
+])(
   "an opening balance's mirror can survive unlink only if already matched: %s",
-  (matchedBefore) => {
+  (scenario) => {
     const old = legacyLedger()
+    const matchedBefore = scenario.endsWith("before")
+    const source = scenario.startsWith("opening")
     const opening = matchedBefore ? 5000 : 200
     const match = `('${actor}', 'update', 'transaction', NULL, 'Matched', NULL)`
     const unlink =
@@ -418,7 +425,8 @@ test.each([true, false])(
       INSERT INTO accounts (name, type, currency, on_budget) VALUES
         ('Current', 'checking', 'EUR', 1), ('Savings', 'checking', 'EUR', 1);
       INSERT INTO transactions (account_id, date, amount, imported_id, status) VALUES
-        (1, '${date}', -100, 'er:other', 'cleared'), (2, '${date}', ${opening}, NULL, 'cleared'),
+        (1, '${date}', -100, ${source ? "NULL" : "'er:other'"}, 'cleared'),
+        (2, '${date}', ${opening}, ${source ? "'er:other'" : "NULL"}, 'cleared'),
         (1, '${date}', -5000, 'pend:hold', 'pending');
       INSERT INTO changes (actor, action, entity, entity_id, summary, detail) VALUES
         ('person', 'create', 'transaction', 1, 'Purchase', 'Added'),
@@ -426,8 +434,9 @@ test.each([true, false])(
         ('${actor}', 'create', 'transaction', 3, 'Hold', 'Added'),
         ('${actor}', 'create', 'transaction', 4, 'Other hold', 'Added'),
         ('${actor}', 'delete', 'transaction', NULL, 'Removed pending transactions', NULL),
+        ${source && matchedBefore ? `${match},` : ""}
         ('person', 'update', 'transaction', 2, 'Transfer', 'Made a transfer to Current'),
-        ${matchedBefore ? `${match}, ${unlink}` : `${unlink}, ${match}`};
+        ${scenario === "mirror before" ? `${match}, ${unlink}` : `${unlink}, ${match}`};
     `)
     old.close()
     expect(applyRows(actor, 1, [], null).removed).toBe(matchedBefore ? 0 : 1)
