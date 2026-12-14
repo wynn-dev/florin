@@ -32,10 +32,12 @@ WITH recorded AS MATERIALIZED (
   FROM changes
   WHERE entity = 'transaction' AND action IN ('create', 'delete') AND entity_id IS NOT NULL
   GROUP BY entity_id
-), bank_matches AS (
-  SELECT max(id) AS last_match FROM changes
+), bank_updates AS (
+  SELECT id FROM changes
   WHERE entity = 'transaction' AND action = 'update' AND entity_id IS NULL
     AND (actor = 'bank-sync' OR actor GLOB 'bank-sync:*')
+), bank_matches AS (
+  SELECT max(id) AS last_match FROM bank_updates
 ), operations AS (
   SELECT id, action, entity, entity_id, detail,
     entity = 'account' AND actor <> 'ibkr' AND summary GLOB 'Added * account *'
@@ -80,6 +82,26 @@ WITH recorded AS MATERIALIZED (
   FROM events
   LEFT JOIN leg_edits ON leg = entity_id AND entity = 'transaction'
   WHERE id < last_match AND can_insert
+), imported_at_release AS (
+  SELECT original.id FROM transactions original JOIN leg_edits leg ON leg.leg = original.id
+  WHERE leg.released IS NOT NULL AND original.imported_id IS NOT NULL AND (
+    (original.imported_id NOT GLOB 'er:*' AND original.imported_id NOT GLOB 'h:*'
+      AND original.imported_id NOT GLOB 'pend:*' AND original.imported_id NOT GLOB 'eb:*')
+    OR EXISTS (
+      SELECT 1 FROM silent_sources prior
+      WHERE prior.id < (SELECT max(id) FROM bank_updates WHERE id < leg.released)
+        AND prior.minimum_id <= original.id
+        AND (prior.entity = 'account' OR (prior.entity_id < original.id
+          AND (prior.action = 'update' OR prior.entity_id = original.id - 1)))
+        AND ((prior.entity = 'account' AND prior.entity_id = original.account_id)
+          OR (prior.entity = 'transaction' AND NOT EXISTS (
+            SELECT 1 FROM changes a WHERE a.entity = 'account' AND a.entity_id = original.account_id
+              AND a.action = 'create' AND a.id > prior.id))
+          OR leg.direct_move > prior.id OR EXISTS (
+            SELECT 1 FROM events redirect WHERE redirect.id > prior.id AND redirect.can_insert
+              AND redirect.entity = 'transaction' AND redirect.action = 'update'
+              AND redirect.entity_id <> original.id))
+    ))
 ), losses AS MATERIALIZED (
   SELECT id, later_source, matched_source, CASE WHEN action = 'delete' THEN 0 ELSE entity_id END AS survivor,
     CASE WHEN entity = 'transaction' THEN entity_id END AS source_id
@@ -150,11 +172,10 @@ SELECT t.id, `account_id`, `date`, `amount`, `payee_id`, `category_id`, `notes`,
             ))
             AND (original.transfer_id IS NULL OR original.transfer_id = t.id OR s.paired > s.id OR partner.paired > s.id)
             AND (t.transfer_id = s.entity_id OR s.later_drop IS NOT NULL OR current.released > s.id
-              OR (s.released > s.id AND (original.id IS NULL OR original.imported_id GLOB 'ibkr:*'
+              OR (s.released > s.id AND (original.id IS NULL
+                OR EXISTS (SELECT 1 FROM imported_at_release WHERE id = s.entity_id)
                 OR EXISTS (SELECT 1 FROM recorded WHERE entity_id = s.entity_id AND first_create < s.released)
-                OR EXISTS (SELECT 1 FROM changes WHERE id < s.released AND (id > s.id OR original.imported_id IS NOT NULL)
-                  AND entity = 'transaction' AND action = 'update' AND entity_id IS NULL
-                  AND (actor = 'bank-sync' OR actor GLOB 'bank-sync:*')))))))
+                OR EXISTS (SELECT 1 FROM bank_updates WHERE id > s.id AND id < s.released))))))
       ) THEN 'unknown' ELSE 'bank' END
   END,
   CASE WHEN last_create IS NULL THEN bounds.cutoff

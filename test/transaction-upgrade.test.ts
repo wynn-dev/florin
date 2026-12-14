@@ -410,6 +410,7 @@ test.each([
   "mirror before",
   "purchase after",
   "opening after",
+  "opening after with earlier purchase match",
   "opening before",
 ])(
   "an opening balance's mirror can survive unlink only if already matched: %s",
@@ -417,6 +418,7 @@ test.each([
     const old = legacyLedger()
     const matchedBefore = scenario.endsWith("before")
     const source = scenario.startsWith("opening")
+    const earlier = scenario.endsWith("purchase match")
     const opening = matchedBefore ? 5000 : 200
     const match = `('${actor}', 'update', 'transaction', NULL, 'Matched', NULL)`
     const unlink =
@@ -425,11 +427,12 @@ test.each([
       INSERT INTO accounts (name, type, currency, on_budget) VALUES
         ('Current', 'checking', 'EUR', 1), ('Savings', 'checking', 'EUR', 1);
       INSERT INTO transactions (account_id, date, amount, imported_id, status) VALUES
-        (1, '${date}', -100, ${source ? "NULL" : "'er:other'"}, 'cleared'),
+        (1, '${date}', -100, ${source && !earlier ? "NULL" : "'er:purchase'"}, 'cleared'),
         (2, '${date}', ${opening}, ${source ? "'er:other'" : "NULL"}, 'cleared'),
         (1, '${date}', -5000, 'pend:hold', 'pending');
       INSERT INTO changes (actor, action, entity, entity_id, summary, detail) VALUES
         ('person', 'create', 'transaction', 1, 'Purchase', 'Added'),
+        ${earlier ? `${match},` : ""}
         ('person', 'create', 'account', 2, 'Added checking account Savings with €${opening / 100}.00', NULL),
         ('${actor}', 'create', 'transaction', 3, 'Hold', 'Added'),
         ('${actor}', 'create', 'transaction', 4, 'Other hold', 'Added'),
@@ -442,6 +445,31 @@ test.each([
     expect(applyRows(actor, 1, [], null).removed).toBe(matchedBefore ? 0 : 1)
     expect(data.getAccount(1).balance).toBe(matchedBefore ? -5100 : -100)
     expect(data.getAccount(2).balance).toBe(opening)
+  }
+)
+
+test.each(["987654321", "ibkr:abc"])(
+  "an IBKR source with import ID %s could keep a reused mirror before a bank match",
+  (importedId) => {
+    const old = legacyLedger()
+    old.exec(`
+      INSERT INTO accounts (name, type, currency, on_budget) VALUES
+        ('Current', 'checking', 'EUR', 1), ('Broker', 'investment', 'EUR', 0);
+      INSERT INTO transactions (account_id, date, amount, imported_id, status) VALUES
+        (2, '${date}', -5000, '${importedId}', 'cleared'),
+        (1, '${date}', 5000, 'pend:matched', 'pending');
+      INSERT INTO changes (actor, action, entity, entity_id, summary, detail) VALUES
+        ('ibkr', 'create', 'account', 2, 'Added Broker from IBKR: 1 new transaction', NULL),
+        ('${actor}', 'create', 'transaction', 2, 'Old hold', 'Added'),
+        ('${actor}', 'delete', 'transaction', NULL, 'Removed one hold', NULL),
+        ('person', 'update', 'transaction', 1, 'Transfer', 'Made a transfer to Current'),
+        ('person', 'update', 'transaction', 1, 'Unlink', 'No longer a transfer'),
+        ('${actor}', 'update', 'transaction', NULL, 'Matched', NULL);
+    `)
+    old.close()
+    expect(applyRows(actor, 1, [], null).removed).toBe(0)
+    expect(data.getTransaction(2).amount).toBe(5000)
+    expect(data.getTransaction(1).importedId).toBe(importedId)
   }
 )
 
