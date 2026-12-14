@@ -1,4 +1,4 @@
-import { and, desc, eq, sql } from "drizzle-orm"
+import { and, desc, eq, or, sql } from "drizzle-orm"
 import { schema } from "../db"
 import type { Database } from "../db"
 
@@ -17,12 +17,17 @@ const title = sql<string>`substr(coalesce(
             and ${transactions.importedPayee} is null then ${payees.name} end,
   ${categories.name}, 'Transaction'), 1, 200)`
 
-function hits(ledger: Ledger) {
+const payee = sql<string>`substr(${payees.name}, 1, 200)`
+const has = (text: typeof title, term: string) =>
+  sql`instr(lower(${text}), lower(${term})) > 0`
+
+// A hit found by its payee alone shows the payee, so it is clear why it matched.
+function hits(ledger: Ledger, term: string) {
   return ledger
     .select({
       kind: sql<"transaction">`'transaction'`,
       id: transactions.id,
-      title,
+      title: sql<string>`case when ${has(title, term)} then ${title} else ${payee} end`,
       date: transactions.date,
       amount: transactions.amount,
       currency: accounts.currency,
@@ -41,7 +46,12 @@ const validHit = and(
   sql`${accounts.currency} glob '[A-Z][A-Z][A-Z]'`
 )
 
-/** Search the visible title only. A match must not reveal hidden text either. */
+/**
+ * Match the visible title or the payee name, imported payees included (people
+ * search for "Netflix", not its category). A payee-only hit is titled by the
+ * payee. Notes, raw import text and account
+ * names never match, nor does text past the 200 characters a title shows.
+ */
 export function searchTransactionsForTern(
   ledger: Ledger,
   query: string,
@@ -50,8 +60,8 @@ export function searchTransactionsForTern(
   const term = query.trim()
   if (!term || term.length > 200 || term.includes("\0")) return []
   if (!Number.isSafeInteger(limit) || limit < 1) return []
-  return hits(ledger)
-    .where(and(validHit, sql`instr(lower(${title}), lower(${term})) > 0`))
+  return hits(ledger, term)
+    .where(and(validHit, or(has(title, term), has(payee, term))))
     .orderBy(desc(transactions.date), desc(transactions.id))
     .limit(Math.min(limit, maxResults))
     .all()

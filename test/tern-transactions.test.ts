@@ -7,7 +7,7 @@ import { db, openDatabase, schema } from "@/server/db"
 
 useTempHome()
 
-test("only visible titles match; no notes, raw imports, or provider fields", () => {
+test("titles and payee names match; no notes, raw imports, or account names", () => {
   const account = data.createAccount("person", {
     name: "Private checking",
     type: "checking",
@@ -33,16 +33,43 @@ test("only visible titles match; no notes, raw imports, or provider fields", () 
   }
   expect(search(db(), "  WoRkShOp  ")).toEqual([hit])
 
+  // A bank-imported payee matches by name and then titles the hit.
+  const group = data.createCategoryGroup("person", { name: "Earnings" })
+  const income = data.createCategory("person", {
+    groupId: group.id,
+    name: "Income",
+  })
+  data.saveRules("person", [
+    { pattern: String.raw`^SEPA (.+?) REF`, payee: "$1" },
+  ])
   data.importTransactions("import", account.id, [
-    { ...input, payee: "PRIVATE BANK DESCRIPTION", importedId: "er:private" },
+    {
+      ...input,
+      date: "2025-03-02",
+      amount: 385_000,
+      notes: "Salary",
+      payee: "SEPA Northwind Labs REF 8841",
+      categoryId: income.id,
+      importedId: "er:salary",
+    },
   ])
   const [imported] = data.listTransactions({ accountId: account.id }).items
-  expect(imported.payeeName).toMatch(/private/i)
-  expect(search(db(), "Transaction")).toContainEqual({
+  expect(imported.payeeName).toBe("Northwind Labs")
+  const salary = {
     ...hit,
     id: imported.id,
-    title: "Transaction",
-  })
+    title: "Northwind Labs",
+    date: "2025-03-02",
+    amount: 385_000,
+  }
+  expect(search(db(), "Northwind Labs")).toEqual([salary])
+  expect(search(db(), "northwind")).toEqual([salary])
+  // Found by its title, the hit keeps it.
+  expect(search(db(), "income")).toEqual([{ ...salary, title: "Income" }])
+  // Notes, raw import text and account names stay out.
+  expect(search(db(), "Salary")).toEqual([])
+  expect(search(db(), "SEPA")).toEqual([])
+  expect(search(db(), "8841")).toEqual([])
   expect(search(db(), "private")).toEqual([])
 })
 
@@ -123,10 +150,7 @@ test("same ID in another owner's database cannot select the process ledger", () 
         externalId: "private-id",
       })
       .run()
-    other
-      .insert(schema.payees)
-      .values({ id: 1, name: "Private provider text" })
-      .run()
+    other.insert(schema.payees).values({ id: 1, name: "Bank payee" }).run()
     other
       .insert(schema.transactions)
       .values({
@@ -147,6 +171,9 @@ test("same ID in another owner's database cannot select the process ledger", () 
     }
     expect(search(other, "transaction")).toEqual([hit])
     expect(search(other, "east")).toEqual([])
+    expect(search(other, "bank payee")).toEqual([
+      { ...hit, title: "Bank payee" },
+    ])
     expect(search(other, "private")).toEqual([])
     expect(search(db(), "east")[0].title).toBe("East studio")
   } finally {
@@ -172,7 +199,7 @@ test("invalid ledger dates and fractional amounts cannot spoil the group", () =>
   }
 })
 
-test("literal title matching, query and result bounds", () => {
+test("literal title and payee matching, query and result bounds", () => {
   const { id: accountId } = data.createAccount("person", {
     name: "Till",
     type: "cash",
