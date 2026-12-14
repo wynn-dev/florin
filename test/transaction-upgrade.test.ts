@@ -406,6 +406,36 @@ test.each(["earlier drop", "opening source", "later drop", "later delete"])(
   }
 )
 
+test.each([true, false])(
+  "an opening balance's mirror can survive unlink only if already matched: %s",
+  (matchedBefore) => {
+    const old = legacyLedger()
+    const opening = matchedBefore ? 5000 : 200
+    const match = `('${actor}', 'update', 'transaction', NULL, 'Matched', NULL)`
+    const unlink =
+      "('person', 'update', 'transaction', 2, 'Unlink', 'No longer a transfer')"
+    old.exec(`
+      INSERT INTO accounts (name, type, currency, on_budget) VALUES
+        ('Current', 'checking', 'EUR', 1), ('Savings', 'checking', 'EUR', 1);
+      INSERT INTO transactions (account_id, date, amount, imported_id, status) VALUES
+        (1, '${date}', -100, 'er:other', 'cleared'), (2, '${date}', ${opening}, NULL, 'cleared'),
+        (1, '${date}', -5000, 'pend:hold', 'pending');
+      INSERT INTO changes (actor, action, entity, entity_id, summary, detail) VALUES
+        ('person', 'create', 'transaction', 1, 'Purchase', 'Added'),
+        ('person', 'create', 'account', 2, 'Added checking account Savings with €${opening / 100}.00', NULL),
+        ('${actor}', 'create', 'transaction', 3, 'Hold', 'Added'),
+        ('${actor}', 'create', 'transaction', 4, 'Other hold', 'Added'),
+        ('${actor}', 'delete', 'transaction', NULL, 'Removed pending transactions', NULL),
+        ('person', 'update', 'transaction', 2, 'Transfer', 'Made a transfer to Current'),
+        ${matchedBefore ? `${match}, ${unlink}` : `${unlink}, ${match}`};
+    `)
+    old.close()
+    expect(applyRows(actor, 1, [], null).removed).toBe(matchedBefore ? 0 : 1)
+    expect(data.getAccount(1).balance).toBe(matchedBefore ? -5100 : -100)
+    expect(data.getAccount(2).balance).toBe(opening)
+  }
+)
+
 test("an actual counterpart edit can move a reused opening balance before a bank match", () => {
   const old = legacyLedger()
   old.exec(`

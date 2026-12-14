@@ -149,7 +149,12 @@ SELECT t.id, `account_id`, `date`, `amount`, `payee_id`, `category_id`, `notes`,
                 AND link.action = 'update' AND (link.related_id IS NOT NULL OR lower(link.detail) LIKE '%made a transfer to %')
             ))
             AND (original.transfer_id IS NULL OR original.transfer_id = t.id OR s.paired > s.id OR partner.paired > s.id)
-            AND (t.transfer_id = s.entity_id OR s.later_drop IS NOT NULL OR s.released > s.id OR current.released > s.id)))
+            AND (t.transfer_id = s.entity_id OR s.later_drop IS NOT NULL OR current.released > s.id
+              OR (s.released > s.id AND (original.id IS NULL OR original.imported_id IS NOT NULL
+                OR EXISTS (SELECT 1 FROM recorded WHERE entity_id = s.entity_id AND first_create < s.released)
+                OR EXISTS (SELECT 1 FROM changes WHERE id > s.id AND id < s.released
+                  AND entity = 'transaction' AND action = 'update' AND entity_id IS NULL
+                  AND (actor = 'bank-sync' OR actor GLOB 'bank-sync:*')))))))
       ) THEN 'unknown' ELSE 'bank' END
   END,
   CASE WHEN last_create IS NULL THEN bounds.cutoff

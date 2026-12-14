@@ -716,6 +716,60 @@ test.each(
   }
 )
 
+test.each(["pending", "booked", "both", "revised"])(
+  "a new transfer competes with a disappearing hold: %s",
+  (scenario) => {
+    const accountId = account(`Checking ${scenario} rent`)
+    const transferAccountId = account(`Reserve ${scenario} rent`)
+    const make = (notes: string, day: string, status: "pending" | "cleared") =>
+      data.createTransaction("person", {
+        accountId,
+        transferAccountId,
+        date: day,
+        amount: -10000,
+        notes,
+        status,
+      }).transferId!
+    const sync = (rows: Parameters<typeof applyRows>[2]) =>
+      applyRows(bank, transferAccountId, rows, null)
+    const bills = make("bills", date, "cleared")
+    const old = {
+      date,
+      amount: 10000,
+      payee: "Checking",
+      notes: "bills",
+      status: "pending" as const,
+      importedId: "er:bills",
+      cancelled: false,
+    }
+    expect(sync([old]).matched).toBe(1)
+    const rentDay = "2026-12-04"
+    const rent = make("rent", rentDay, "pending")
+    if (scenario === "revised") sync([{ ...old, date: rentDay }])
+    const next = { ...old, date: rentDay, notes: "rent", importedId: "er:rent" }
+    const paid = { ...next, status: "cleared" as const }
+    const replacement = { ...old, date: rentDay, importedId: "er:next-bills" }
+    const extra = scenario === "both" ? [replacement] : []
+    expect(sync([scenario === "booked" ? paid : next, ...extra])).toMatchObject(
+      { added: 0, matched: 1 }
+    )
+    closeDatabase()
+    expect(sync([paid]).added).toBe(0)
+    expect(sync([paid]).updated).toBe(0)
+    expect(data.getTransaction(bills)).toMatchObject({
+      notes: "bills",
+      importedId: null,
+      status: "cleared",
+    })
+    expect(data.getTransaction(rent)).toMatchObject({
+      notes: "rent",
+      importedId: paid.importedId,
+      status: "cleared",
+    })
+    expect(data.getAccount(transferAccountId).clearedBalance).toBe(20000)
+  }
+)
+
 test("delete refuses the whole selection if Undo cannot recreate an old imbalance", () => {
   const accountId = account("Legacy transfer")
   const transferAccountId = account("Legacy mirror")
